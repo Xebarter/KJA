@@ -402,8 +402,13 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
     papers.push(...((result.data || []) as PaperRow[]));
   }
   if (!papers.length) return { error: "This workbook does not match any markbooks still on the list." };
-  const signature = new Set(papers.map((paper) => `${paper.term_id}|${paper.name}|${paper.kind}|${paper.held_on || ""}`));
-  if (signature.size !== 1) return { error: "This workbook mixes more than one assessment. Download a fresh sheet." };
+  // Several assessments are fine when they are for one term (the multi-assessment class workbook).
+  if (new Set(papers.map((paper) => String(paper.term_id))).size !== 1) {
+    return { error: "This workbook mixes more than one term. Download a fresh sheet." };
+  }
+  const sittings = new Map<string, string>();
+  for (const paper of papers) sittings.set(`${paper.term_id}|${paper.name}|${paper.kind}|${paper.held_on || ""}`, paper.name);
+  const combined = sittings.size > 1;
 
   let classTeacherKeys: Set<string> | null = null;
   if (!auth.office) {
@@ -452,6 +457,7 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
   const byPaper = new Map(papers.map((paper) => [paper.id, paper]));
   const byPupil = new Map(roll.map((pupil) => [pupil.id, pupil]));
   const sample = papers[0];
+  const assessmentName = combined ? `${sittings.size} assessments` : sample.name;
   const warnings: string[] = [];
   const warned = new Set<string>();
   const issues = parsed.issues.map((issue) => ({
@@ -768,8 +774,10 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
   }
 
   const preview: MarksPreview = {
-    name: sample.name,
-    detail: [kindLabel(sample.kind), shortDay(sample.held_on)].filter(Boolean).join(" · "),
+    name: assessmentName,
+    detail: combined
+      ? [...new Set(sittings.values())].join(", ")
+      : [kindLabel(sample.kind), shortDay(sample.held_on)].filter(Boolean).join(" · "),
     sheets: [...tally.values()],
     warnings,
     issues,
@@ -898,16 +906,16 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
   const clubsSaved = savedClubs - clubsCleared;
   const commentCount = commentSaves.length;
   const lead = scores
-    ? `Submitted ${nf(scores)} ${scores === 1 ? "mark" : "marks"} for ${sample.name}.`
+    ? `Submitted ${nf(scores)} ${scores === 1 ? "mark" : "marks"} for ${assessmentName}.`
     : missed
-      ? `Submitted ${nf(missed)} ${missed === 1 ? "absence" : "absences"} for ${sample.name}.`
+      ? `Submitted ${nf(missed)} ${missed === 1 ? "absence" : "absences"} for ${assessmentName}.`
       : commentCount && !savedBehavior && !savedClubs
-        ? `Saved ${nf(commentCount)} Other subject ${commentCount === 1 ? "comment" : "comments"} for ${sample.name}.`
+        ? `Saved ${nf(commentCount)} Other subject ${commentCount === 1 ? "comment" : "comments"} for ${assessmentName}.`
         : savedBehavior
-          ? `Updated ${nf(savedBehavior)} term behavior ${savedBehavior === 1 ? "entry" : "entries"} for ${sample.name}.`
+          ? `Updated ${nf(savedBehavior)} term behavior ${savedBehavior === 1 ? "entry" : "entries"} for ${assessmentName}.`
           : savedClubs
-            ? `Updated ${nf(savedClubs)} term clubs ${savedClubs === 1 ? "list" : "lists"} for ${sample.name}.`
-            : `Updated ${sample.name}.`;
+            ? `Updated ${nf(savedClubs)} term clubs ${savedClubs === 1 ? "list" : "lists"} for ${assessmentName}.`
+            : `Updated ${assessmentName}.`;
   const extra = [
     missed && scores ? `${nf(missed)} ${missed === 1 ? "pupil was" : "pupils were"} marked absent.` : "",
     cleared ? `${nf(cleared)} ${cleared === 1 ? "saved mark was" : "saved marks were"} removed.` : "",
@@ -924,7 +932,7 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
   ].filter(Boolean).join(" ");
   await logAcademics(auth.supabase, auth.user.id, {
     kind: "marks",
-    body: `Uploaded ${sample.name} workbook values (${nf(rows.length)} ${rows.length === 1 ? "mark cell" : "mark cells"}, ${nf(commentCount)} Other subject ${commentCount === 1 ? "comment" : "comments"}, ${nf(savedBehavior)} behavior ${savedBehavior === 1 ? "rating" : "ratings"}, ${nf(savedClubs)} clubs ${savedClubs === 1 ? "list" : "lists"}).`,
+    body: `Uploaded ${assessmentName} workbook values (${nf(rows.length)} ${rows.length === 1 ? "mark cell" : "mark cells"}, ${nf(commentCount)} Other subject ${commentCount === 1 ? "comment" : "comments"}, ${nf(savedBehavior)} behavior ${savedBehavior === 1 ? "rating" : "ratings"}, ${nf(savedClubs)} clubs ${savedClubs === 1 ? "list" : "lists"}).`,
   });
   refreshAcademics(`${ACADEMICS_BASE}/assessments`, `${ACADEMICS_BASE}/reports`, `${ACADEMICS_BASE}/comments`, `/teacher/marksheet`, `/teacher/assessments`, `/teacher/reports`, `/teacher/comments`);
   return { ok: extra ? `${lead} ${extra}` : lead };

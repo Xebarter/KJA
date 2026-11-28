@@ -31,7 +31,7 @@ begin
             and exists (
               select 1 from public.students s
               where s.id = club_consents.student_id
-                and public.teacher_sees_pupil(s.class_code, s.stream)
+                and public.teacher_sees_pupil(s.class_code, s.stream, coalesce(s.campus, ''))
             )
           )
         )

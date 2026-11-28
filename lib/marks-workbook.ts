@@ -61,7 +61,28 @@ export type MarksBookPaper = {
   subjectId?: string;
   /** 1–4 when this Other subject has a comment column on the report card. */
   commentSlot?: number | null;
+  /** The assessment (sitting) this paper belongs to. Needed when one workbook covers several assessments. */
+  sitting?: MarksBookSitting;
 };
+
+export type MarksBookSitting = {
+  name: string;
+  kind: string;
+  kindLabel: string;
+  heldOn: string;
+  heldOnIso: string;
+};
+
+const TERM_SHEET_NAME = "Discipline & Clubs";
+
+function sittingKeyOf(sitting: MarksBookSitting | undefined) {
+  return sitting ? `${sitting.name}\u001f${sitting.kind}\u001f${sitting.heldOnIso}` : "";
+}
+
+/** True when the papers span more than one assessment: one sheet per assessment plus a Discipline & Clubs sheet. */
+export function isMultiAssessment(papers: { sitting?: MarksBookSitting }[]) {
+  return new Set(papers.map((paper) => sittingKeyOf(paper.sitting))).size > 1;
+}
 
 export type MarksBookPupil = {
   id: string;
@@ -417,21 +438,26 @@ export function marksWorkbookFilename(name: string, labels: string[]) {
   return `${(raw || "KJA marks").slice(0, 140)}.xlsx`;
 }
 
-function groupPapers(input: MarksBookInput) {
-  const groups = new Map<string, {
-    classCode: string;
-    className: string;
-    stream: string;
-    campus: string;
-    label: string;
-    order: number;
-    section: "nursery" | "primary";
-    papers: MarksBookPaper[];
-    pupils: MarksBookPupil[];
-  }>();
+type PaperGroup = {
+  classCode: string;
+  className: string;
+  stream: string;
+  campus: string;
+  label: string;
+  order: number;
+  section: "nursery" | "primary";
+  /** Set when the workbook has one sheet per assessment. */
+  sitting: MarksBookSitting | null;
+  papers: MarksBookPaper[];
+  pupils: MarksBookPupil[];
+};
+
+function groupPapers(input: MarksBookInput, multi = false) {
+  const groups = new Map<string, PaperGroup>();
   for (const paper of input.papers) {
     const campus = operationalCampus(paper.campus);
-    const key = `${paper.classCode}|${paper.stream}|${campus}`;
+    const classKey = `${paper.classCode}|${paper.stream}|${campus}`;
+    const key = multi ? `${sittingKeyOf(paper.sitting)}|${classKey}` : classKey;
     let group = groups.get(key);
     if (!group) {
       group = {
@@ -442,6 +468,7 @@ function groupPapers(input: MarksBookInput) {
         label: paper.label,
         order: paper.order,
         section: paper.section,
+        sitting: multi ? paper.sitting ?? null : null,
         papers: [],
         pupils: [],
       };
@@ -461,7 +488,54 @@ function groupPapers(input: MarksBookInput) {
   }
   return [...groups.values()]
     .filter((group) => group.pupils.length)
-    .sort((a, b) => a.order - b.order || a.campus.localeCompare(b.campus) || a.stream.localeCompare(b.stream) || a.label.localeCompare(b.label));
+    .sort((a, b) =>
+      (multi
+        ? (a.sitting?.heldOnIso || "").localeCompare(b.sitting?.heldOnIso || "") || (a.sitting?.name || "").localeCompare(b.sitting?.name || "")
+        : 0)
+      || a.order - b.order || a.campus.localeCompare(b.campus) || a.stream.localeCompare(b.stream) || a.label.localeCompare(b.label));
+}
+
+type ClassGroup = Omit<PaperGroup, "sitting" | "papers">;
+
+/** One entry per class in the workbook, for the Discipline & Clubs sheet. */
+function classGroupsOf(groups: PaperGroup[]): ClassGroup[] {
+  const seen = new Map<string, ClassGroup>();
+  for (const group of groups) {
+    const key = `${group.classCode}|${group.stream}|${group.campus}`;
+    if (seen.has(key)) continue;
+    seen.set(key, {
+      classCode: group.classCode,
+      className: group.className,
+      stream: group.stream,
+      campus: group.campus,
+      label: group.label,
+      order: group.order,
+      section: group.section,
+      pupils: group.pupils,
+    });
+  }
+  return [...seen.values()];
+}
+
+/**
+ * Sheet names for a multi-assessment workbook: the assessment name, plus its date when two assessments share a name.
+ * Keyed by assessment so every class sheet for that assessment shares one label.
+ */
+function sittingSheetLabels(groups: PaperGroup[]) {
+  const dates = new Map<string, Set<string>>();
+  for (const group of groups) {
+    if (!group.sitting) continue;
+    const dated = dates.get(group.sitting.name) ?? new Set<string>();
+    dated.add(group.sitting.heldOnIso);
+    dates.set(group.sitting.name, dated);
+  }
+  const labels = new Map<string, string>();
+  for (const group of groups) {
+    if (!group.sitting) continue;
+    const shared = (dates.get(group.sitting.name)?.size ?? 0) > 1;
+    labels.set(sittingKeyOf(group.sitting), shared ? `${group.sitting.name} ${group.sitting.heldOn || group.sitting.heldOnIso}`.trim() : group.sitting.name);
+  }
+  return labels;
 }
 
 function savedValue(input: MarksBookInput, paper: MarksBookPaper, pupil: MarksBookPupil) {
@@ -492,8 +566,68 @@ function savedSkill(input: MarksBookInput, paper: MarksBookPaper, pupil: MarksBo
   return row?.acquired ? "Yes" : null;
 }
 
-function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, group: ReturnType<typeof groupPapers>[number], used: Set<string>) {
-  const sheetName = uniqueSheetName(group.label, used);
+function writeBehaviorCell(sheet: ExcelJS.Worksheet, row: number, column: number, pupil: MarksBookPupil) {
+  const behavior = sheet.getCell(row, column);
+  behavior.value = savedBehavior(pupil);
+  behavior.protection = { locked: false };
+  paint(behavior, {
+    font: font(11, NAVY, true),
+    fill: solid(WHITE),
+    alignment: { vertical: "middle", horizontal: "center" },
+    border: grid(),
+    numFmt: "@",
+  });
+  behavior.dataValidation = {
+    type: "list",
+    allowBlank: true,
+    formulae: [`"${BEHAVIOR_RATINGS.map((rating) => rating.code).join(",")},CLEAR"`],
+    showErrorMessage: true,
+    errorStyle: "stop",
+    errorTitle: "Choose a behavior rating",
+    error: "Choose A, B, C, D, or CLEAR.",
+    showInputMessage: true,
+    promptTitle: "Behavior rating",
+    prompt: "A Excellent · B Good · C Fair · D Needs Help. CLEAR removes a saved rating; blank leaves it unchanged.",
+  };
+}
+
+function writeClubsCell(sheet: ExcelJS.Worksheet, row: number, column: number, pupil: MarksBookPupil) {
+  const clubs = sheet.getCell(row, column);
+  clubs.value = savedClubs(pupil);
+  clubs.protection = { locked: false };
+  paint(clubs, {
+    font: font(10, INK, false),
+    fill: solid(WHITE),
+    alignment: { vertical: "middle", horizontal: "left", wrapText: true },
+    border: grid(),
+    numFmt: "@",
+  });
+  clubs.dataValidation = {
+    type: "textLength",
+    operator: "lessThanOrEqual",
+    allowBlank: true,
+    formulae: [300],
+    showErrorMessage: true,
+    errorStyle: "warning",
+    errorTitle: "Clubs list is too long",
+    error: "Keep the clubs list within 300 characters, separated by commas.",
+    showInputMessage: true,
+    promptTitle: "Clubs participated in",
+    prompt: "List clubs separated by commas (e.g. Chess, Swimming, Debate). Type CLEAR to remove; blank leaves saved clubs unchanged.",
+  };
+}
+
+function writeClassSheet(
+  workbook: ExcelJS.Workbook,
+  input: MarksBookInput,
+  group: PaperGroup,
+  used: Set<string>,
+  sheetLabel?: string,
+) {
+  // A sitting on the group means one sheet per assessment; Behavior and Clubs then live on the last sheet.
+  const multi = Boolean(group.sitting);
+  const sitting = group.sitting;
+  const sheetName = uniqueSheetName(sheetLabel || group.label, used);
   const sheet = workbook.addWorksheet(sheetName, {
     properties: { tabColor: { argb: group.section === "nursery" ? "FF1F7A4D" : NAVY }, showGridLines: false },
     views: [{ state: "normal", showGridLines: false }],
@@ -503,9 +637,12 @@ function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, grou
   const markColumns = columns.filter((column): column is Extract<SheetColumn, { kind: "mark" }> => column.kind === "mark");
   const showAverage = !nursery && markColumns.length > 1;
   const firstMark = 5;
-  const behaviorCol = firstMark + columns.length;
-  const clubsCol = behaviorCol + 1;
-  const enteredCol = clubsCol + 1;
+  const behaviorCol = multi ? 0 : firstMark + columns.length;
+  const clubsCol = multi ? 0 : behaviorCol + 1;
+  const enteredCol = multi ? firstMark + columns.length : clubsCol + 1;
+  const heading = sitting?.name ?? input.name;
+  const kindText = sitting?.kindLabel ?? input.kindLabel;
+  const heldText = sitting?.heldOn ?? input.heldOn;
   const averageCol = showAverage ? enteredCol + 1 : 0;
   const lastCol = averageCol || enteredCol;
   const listCol = lastCol + 2;
@@ -524,8 +661,8 @@ function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, grou
   columns.forEach((column) => {
     sheet.getColumn(column.column).width = column.kind === "comment" ? 46 : column.kind === "skill" ? 14 : column.kind === "skills_list" ? 28 : 18;
   });
-  sheet.getColumn(behaviorCol).width = 18;
-  sheet.getColumn(clubsCol).width = 28;
+  if (behaviorCol) sheet.getColumn(behaviorCol).width = 18;
+  if (clubsCol) sheet.getColumn(clubsCol).width = 28;
   sheet.getColumn(enteredCol).width = 12;
   if (averageCol) sheet.getColumn(averageCol).width = 12;
 
@@ -538,7 +675,7 @@ function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, grou
   merge(sheet, 2, Math.max(3, lastCol - 2), lastCol, input.term, { font: font(9, MUTED), alignment: { vertical: "middle", horizontal: "right" } });
 
   sheet.getRow(3).height = 28;
-  merge(sheet, 3, 2, lastCol, input.name, { font: font(20, NAVY, true), alignment: { vertical: "middle" }, border: { bottom: side("medium", GOLD) } });
+  merge(sheet, 3, 2, lastCol, heading, { font: font(20, NAVY, true), alignment: { vertical: "middle" }, border: { bottom: side("medium", GOLD) } });
 
   const streamHeading = group.stream ? `${group.className}   ·   ${group.stream}` : group.className;
   sheet.getRow(4).height = 20;
@@ -552,18 +689,22 @@ function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, grou
       ? "   ·   Major skills learnt: up to 4, first row"
       : "";
   sheet.getRow(5).height = 18;
-  merge(sheet, 5, 2, lastCol, `${input.kindLabel}   ·   ${input.heldOn || "Date not set"}   ·   ${group.pupils.length} ${group.pupils.length === 1 ? "pupil" : "pupils"}   ·   ${markNote}${skillNote}`, {
+  merge(sheet, 5, 2, lastCol, `${kindText}   ·   ${heldText || "Date not set"}   ·   ${group.pupils.length} ${group.pupils.length === 1 ? "pupil" : "pupils"}   ·   ${markNote}${skillNote}`, {
     font: font(10, MUTED),
     alignment: { vertical: "middle" },
   });
 
-  const instruction = `${nursery
-    ? "Choose the progress band from the list. ABS means the pupil missed the paper. CLEAR removes a saved band. Behavior: A Excellent, B Good, C Fair, D Needs Help. Clubs: comma-separated list (e.g. Chess, Music). CLEAR removes a saved value."
+  const lead = nursery
+    ? "Choose the progress band from the list. ABS means the pupil missed the paper. CLEAR removes a saved band."
     : hasYesSkills
-      ? "Type the mark in the white cells. Green “Acquired” columns: choose Yes when the pupil acquired that skill. Behavior: A Excellent, B Good, C Fair, D Needs Help. Clubs: comma-separated list (e.g. Chess, Debate). CLEAR removes a saved value."
+      ? "Type the mark in the white cells. Green “Acquired” columns: choose Yes when the pupil acquired that skill."
       : hasSkillsList
-        ? "Type the mark in the white cells. In Major skills learnt, list up to 4 skills on the first pupil row (comma-separated, e.g. rhythm, timing). Lower rows inherit that list. Behavior: A Excellent, B Good, C Fair, D Needs Help. Clubs: comma-separated list. CLEAR removes a saved value."
-        : "Type the mark in the white cells. 0 counts. ABS means the pupil missed the paper. Behavior: A Excellent, B Good, C Fair, D Needs Help. Clubs: comma-separated list (e.g. Chess, Debate). CLEAR removes a saved value."}${hasComments ? " Other subjects: type a comment instead of a mark and skills. Blank keeps the saved comment. CLEAR removes it." : ""}`;
+        ? "Type the mark in the white cells. In Major skills learnt, list up to 4 skills on the first pupil row (comma-separated, e.g. rhythm, timing). Lower rows inherit that list."
+        : "Type the mark in the white cells. 0 counts. ABS means the pupil missed the paper.";
+  const termPart = multi
+    ? ` Behavior and clubs are on the last sheet, ${TERM_SHEET_NAME}.`
+    : ` Behavior: A Excellent, B Good, C Fair, D Needs Help. Clubs: comma-separated list${nursery ? " (e.g. Chess, Music)" : !hasYesSkills && hasSkillsList ? "" : " (e.g. Chess, Debate)"}. CLEAR removes a saved value.`;
+  const instruction = `${lead}${termPart}${hasComments ? " Other subjects: type a comment instead of a mark and skills. Blank keeps the saved comment. CLEAR removes it." : ""}`;
   sheet.getRow(6).height = 36;
   merge(sheet, 6, 2, lastCol, instruction, {
     font: font(10, INK),
@@ -609,8 +750,8 @@ function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, grou
       });
     }
   });
-  headers.push({ col: behaviorCol, text: "Behavior (A-D)", align: "center", fill: "FF6857A6" });
-  headers.push({ col: clubsCol, text: "Clubs (comma-separated)", align: "left", fill: "FF2F6F5E" });
+  if (behaviorCol) headers.push({ col: behaviorCol, text: "Behavior (A-D)", align: "center", fill: "FF6857A6" });
+  if (clubsCol) headers.push({ col: clubsCol, text: "Clubs (comma-separated)", align: "left", fill: "FF2F6F5E" });
   headers.push({ col: enteredCol, text: "Entered", align: "center" });
   if (averageCol) headers.push({ col: averageCol, text: "Average", align: "center" });
   headers.forEach((header) => {
@@ -627,7 +768,7 @@ function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, grou
 
   const built: BuiltSheet = {
     sheetName,
-    label: group.label,
+    label: sheetLabel || group.label,
     section: group.section,
     subjects: group.papers.map((paper) => paper.subject),
     pupils: group.pupils.length,
@@ -797,52 +938,8 @@ function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, grou
         };
     });
 
-    const behavior = sheet.getCell(row, behaviorCol);
-    behavior.value = savedBehavior(pupil);
-    behavior.protection = { locked: false };
-    paint(behavior, {
-        font: font(11, NAVY, true),
-        fill: solid(WHITE),
-        alignment: { vertical: "middle", horizontal: "center" },
-        border: grid(),
-        numFmt: "@",
-    });
-    behavior.dataValidation = {
-        type: "list",
-        allowBlank: true,
-        formulae: [`"${BEHAVIOR_RATINGS.map((rating) => rating.code).join(",")},CLEAR"`],
-        showErrorMessage: true,
-        errorStyle: "stop",
-        errorTitle: "Choose a behavior rating",
-        error: "Choose A, B, C, D, or CLEAR.",
-        showInputMessage: true,
-        promptTitle: "Behavior rating",
-        prompt: "A Excellent · B Good · C Fair · D Needs Help. CLEAR removes a saved rating; blank leaves it unchanged.",
-    };
-
-    const clubs = sheet.getCell(row, clubsCol);
-    clubs.value = savedClubs(pupil);
-    clubs.protection = { locked: false };
-    paint(clubs, {
-      font: font(10, INK, false),
-      fill: solid(WHITE),
-      alignment: { vertical: "middle", horizontal: "left", wrapText: true },
-      border: grid(),
-      numFmt: "@",
-    });
-    clubs.dataValidation = {
-      type: "textLength",
-      operator: "lessThanOrEqual",
-      allowBlank: true,
-      formulae: [300],
-      showErrorMessage: true,
-      errorStyle: "warning",
-      errorTitle: "Clubs list is too long",
-      error: "Keep the clubs list within 300 characters, separated by commas.",
-      showInputMessage: true,
-      promptTitle: "Clubs participated in",
-      prompt: "List clubs separated by commas (e.g. Chess, Swimming, Debate). Type CLEAR to remove; blank leaves saved clubs unchanged.",
-    };
+    if (behaviorCol) writeBehaviorCell(sheet, row, behaviorCol, pupil);
+    if (clubsCol) writeClubsCell(sheet, row, clubsCol, pupil);
 
     const firstMarkCell = markLetters[0] || columnLetter(firstMark);
     const markRefs = markLetters.map((letter) => `${letter}${row}`);
@@ -993,11 +1090,167 @@ function writeClassSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, grou
     margins: { left: 0.45, right: 0.45, top: 0.6, bottom: 0.5, header: 0.24, footer: 0.24 },
   };
   sheet.headerFooter = {
-    oddHeader: `&L${headerEscape(group.label)}&R${headerEscape(input.name)}`,
+    oddHeader: `&L${headerEscape(group.label)}&R${headerEscape(heading)}`,
     oddFooter: `&L${headerEscape(SCHOOL)}&CConfidential&RPage &P of &N`,
   };
   sheet.pageSetup.fitToPage = true;
 
+  return { sheet, built };
+}
+
+/**
+ * Last sheet of a multi-assessment workbook: every pupil once, with the term behavior rating and clubs list.
+ * These are saved per pupil per term, so they live here rather than on each assessment sheet.
+ */
+function writeTermSheet(workbook: ExcelJS.Workbook, input: MarksBookInput, group: ClassGroup, used: Set<string>, sheetLabel: string) {
+  const sheetName = uniqueSheetName(sheetLabel, used);
+  const sheet = workbook.addWorksheet(sheetName, {
+    properties: { tabColor: { argb: "FF6857A6" }, showGridLines: false },
+    views: [{ state: "normal", showGridLines: false }],
+  });
+  const behaviorCol = 5;
+  const clubsCol = 6;
+  const lastCol = clubsCol;
+  const lastRow = FIRST_ROW + group.pupils.length - 1;
+
+  sheet.getColumn(ID_COL).hidden = true;
+  sheet.getColumn(ID_COL).width = 38;
+  sheet.getColumn(2).width = 6;
+  sheet.getColumn(3).width = 16;
+  sheet.getColumn(4).width = 34;
+  sheet.getColumn(behaviorCol).width = 18;
+  sheet.getColumn(clubsCol).width = 48;
+
+  sheet.getRow(1).height = 7;
+  merge(sheet, 1, 1, lastCol, "", { fill: solid(GOLD) });
+
+  sheet.getRow(2).height = 16;
+  paint(sheet.getCell(2, 2), { font: font(9, GOLD, true), alignment: { vertical: "middle" } });
+  sheet.getCell(2, 2).value = SCHOOL.toUpperCase();
+  merge(sheet, 2, Math.max(3, lastCol - 2), lastCol, input.term, { font: font(9, MUTED), alignment: { vertical: "middle", horizontal: "right" } });
+
+  sheet.getRow(3).height = 28;
+  merge(sheet, 3, 2, lastCol, TERM_SHEET_NAME, { font: font(20, NAVY, true), alignment: { vertical: "middle" }, border: { bottom: side("medium", GOLD) } });
+
+  const streamHeading = group.stream ? `${group.className}   ·   ${group.stream}` : group.className;
+  sheet.getRow(4).height = 20;
+  merge(sheet, 4, 2, lastCol, streamHeading, { font: font(14, NAVY, true), alignment: { vertical: "middle" } });
+
+  sheet.getRow(5).height = 18;
+  merge(sheet, 5, 2, lastCol, `${input.term}   ·   ${group.pupils.length} ${group.pupils.length === 1 ? "pupil" : "pupils"}   ·   Saved once for the whole term`, {
+    font: font(10, MUTED),
+    alignment: { vertical: "middle" },
+  });
+
+  sheet.getRow(6).height = 36;
+  merge(
+    sheet,
+    6,
+    2,
+    lastCol,
+    "Behavior: A Excellent, B Good, C Fair, D Needs Help. Clubs: the clubs the pupil took part in this term, separated by commas (e.g. Chess, Debate). CLEAR removes a saved value. A blank cell leaves the saved value unchanged.",
+    {
+      font: font(10, INK),
+      fill: solid(CREAM),
+      alignment: { vertical: "middle", wrapText: true },
+      border: { left: side("medium", GOLD) },
+    },
+  );
+
+  sheet.getRow(7).height = 8;
+  sheet.getRow(HEADER_ROW).height = 34;
+  const headers: { col: number; text: string; align: "left" | "center"; fill?: string }[] = [
+    { col: 2, text: "No.", align: "center" },
+    { col: 3, text: "Student no.", align: "left" },
+    { col: 4, text: "Pupil", align: "left" },
+    { col: behaviorCol, text: "Behavior (A-D)", align: "center", fill: "FF6857A6" },
+    { col: clubsCol, text: "Clubs (comma-separated)", align: "left", fill: "FF2F6F5E" },
+  ];
+  headers.forEach((header) => {
+    const cell = sheet.getCell(HEADER_ROW, header.col);
+    cell.value = header.text;
+    paint(cell, {
+      font: font(10, WHITE, true),
+      fill: solid(header.fill || NAVY),
+      alignment: { vertical: "middle", horizontal: header.align, wrapText: true },
+    });
+  });
+  paint(sheet.getCell(HEADER_ROW, ID_COL), { fill: solid(NAVY), font: font(9, WHITE, true) });
+  sheet.getCell(HEADER_ROW, ID_COL).value = "Ref";
+
+  const pupilRows: BuiltSheet["pupilRows"] = [];
+  group.pupils.forEach((pupil, index) => {
+    const row = FIRST_ROW + index;
+    const zebra = index % 2 === 1 ? solid(ZEBRA) : solid(WHITE);
+    sheet.getRow(row).height = 22;
+    pupilRows.push({ row, pupil });
+
+    const id = sheet.getCell(row, ID_COL);
+    id.value = pupil.id;
+    id.numFmt = "@";
+    paint(id, { font: font(9, MUTED) });
+
+    const number = sheet.getCell(row, 2);
+    number.value = index + 1;
+    number.numFmt = "00";
+    paint(number, { font: font(10, MUTED), fill: zebra, alignment: { vertical: "middle", horizontal: "center" }, border: grid() });
+
+    const admission = sheet.getCell(row, 3);
+    admission.value = pupil.number || "-";
+    admission.numFmt = "@";
+    paint(admission, { font: font(10, MUTED), fill: zebra, alignment: { vertical: "middle" }, border: grid() });
+
+    const name = sheet.getCell(row, 4);
+    name.value = pupil.name;
+    paint(name, { font: font(11, NAVY), fill: zebra, alignment: { vertical: "middle" }, border: grid() });
+
+    writeBehaviorCell(sheet, row, behaviorCol, pupil);
+    writeClubsCell(sheet, row, clubsCol, pupil);
+  });
+
+  pinColumnHeadings(workbook, sheet, sheetName, HEADER_ROW, lastRow, lastCol);
+  sheet.views = [{
+    state: "frozen",
+    xSplit: 4,
+    ySplit: 0,
+    topLeftCell: "E1",
+    activeCell: `E${FIRST_ROW}`,
+    showGridLines: false,
+    zoomScale: 110,
+    rightToLeft: false,
+    showRuler: true,
+    showRowColHeaders: true,
+    zoomScaleNormal: 110,
+  }];
+  sheet.pageSetup = {
+    paperSize: 9,
+    orientation: "portrait",
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    horizontalCentered: true,
+    printTitlesRow: `${HEADER_ROW}:${HEADER_ROW}`,
+    printArea: `A1:${columnLetter(lastCol)}${lastRow}`,
+    margins: { left: 0.45, right: 0.45, top: 0.6, bottom: 0.5, header: 0.24, footer: 0.24 },
+  };
+  sheet.headerFooter = {
+    oddHeader: `&L${headerEscape(group.label)}&R${headerEscape(TERM_SHEET_NAME)}`,
+    oddFooter: `&L${headerEscape(SCHOOL)}&CConfidential&RPage &P of &N`,
+  };
+
+  const built: BuiltSheet = {
+    sheetName,
+    label: sheetLabel,
+    section: group.section,
+    subjects: ["Behavior", "Clubs"],
+    pupils: group.pupils.length,
+    papers: [],
+    skillColumns: [],
+    commentColumns: [],
+    behaviorColumn: behaviorCol,
+    clubsColumn: clubsCol,
+    pupilRows,
+  };
   return { sheet, built };
 }
 
@@ -1085,9 +1338,34 @@ const PROTECT: Partial<ExcelJS.WorksheetProtection> = {
   pivotTables: false,
 };
 
-export async function buildMarksWorkbook(input: MarksBookInput) {
-  const groups = groupPapers(input);
+/**
+ * Other-subject comments are saved once per pupil per report-card slot for the term.
+ * Across several assessments each comment column stays on the latest sheet that has that subject, so it is never repeated.
+ */
+function keepCommentsOnLatestSheet(papers: MarksBookPaper[]) {
+  const ordered = [...papers].sort(
+    (a, b) => (b.sitting?.heldOnIso || "").localeCompare(a.sitting?.heldOnIso || "") || (b.sitting?.name || "").localeCompare(a.sitting?.name || ""),
+  );
+  const claimed = new Set<string>();
+  const dropped = new Set<string>();
+  for (const paper of ordered) {
+    const slot = commentSlotOf(paper);
+    if (!slot) continue;
+    const key = `${paper.classCode}|${paper.stream}|${operationalCampus(paper.campus)}|${slot}`;
+    if (claimed.has(key)) dropped.add(paper.id);
+    else claimed.add(key);
+  }
+  return papers.map((paper) => (dropped.has(paper.id) ? { ...paper, commentSlot: null } : paper));
+}
+
+export async function buildMarksWorkbook(source: MarksBookInput) {
+  const multi = isMultiAssessment(source.papers);
+  const input: MarksBookInput = multi ? { ...source, papers: keepCommentsOnLatestSheet(source.papers) } : source;
+  const groups = groupPapers(input, multi);
   if (!groups.length) throw new MarksBookError("None of the chosen classes have pupils on roll.");
+  if (multi && groups.some((group) => group.section === "nursery")) {
+    throw new MarksBookError("Several assessments can be combined for primary classes only.");
+  }
   if (groups.some((group) => group.section === "nursery") && !input.bands.length) {
     throw new MarksBookError("Set the nursery progress bands before downloading a sheet for a nursery class.");
   }
@@ -1107,10 +1385,21 @@ export async function buildMarksWorkbook(input: MarksBookInput) {
   const used = new Set<string>(["_kja"]);
   const sheets: ExcelJS.Worksheet[] = [];
   const built: BuiltSheet[] = [];
+  const sheetLabels = multi ? sittingSheetLabels(groups) : null;
   for (const group of groups) {
-    const written = writeClassSheet(workbook, input, group, used);
+    const label = group.sitting ? sheetLabels?.get(sittingKeyOf(group.sitting)) : undefined;
+    const written = writeClassSheet(workbook, input, group, used, label);
     sheets.push(written.sheet);
     built.push(written.built);
+  }
+  if (multi) {
+    const classes = classGroupsOf(groups);
+    for (const classGroup of classes) {
+      const label = classes.length === 1 ? TERM_SHEET_NAME : `${TERM_SHEET_NAME} ${classGroup.label}`;
+      const written = writeTermSheet(workbook, input, classGroup, used, label);
+      sheets.push(written.sheet);
+      built.push(written.built);
+    }
   }
   writeKeys(workbook, input, built);
   for (const sheet of sheets) await sheet.protect("", PROTECT);
@@ -1266,8 +1555,11 @@ export async function parseMarksWorkbook(bytes: Uint8Array): Promise<ParsedMarks
   }
   const commentEntries: MarksBookCommentEntry[] = [];
 
-  for (const [sheetName, columns] of bySheet) {
-    const label = columns[0]?.label || sheetName;
+  /** Sheets with pupils but no marks columns (the Discipline & Clubs sheet) are read too. */
+  const sheetNames = [...new Set([...bySheet.keys(), ...expected.keys()])];
+  for (const sheetName of sheetNames) {
+    const columns = bySheet.get(sheetName) ?? [];
+    const label = columns[0]?.label || expected.get(sheetName)?.label || sheetName;
     const worksheet = findSheet(workbook, sheetName);
     if (!worksheet) {
       add({ sheet: label, cell: "", pupil: "", message: `The ${label} sheet is missing from the workbook.` });
@@ -1493,12 +1785,19 @@ export async function parseMarksWorkbook(bytes: Uint8Array): Promise<ParsedMarks
     }
   }
 
-  const sheets = [...bySheet.entries()].map(([name, columns]) => ({
-    name,
-    label: columns[0]?.label || name,
-    subjects: columns.map((paper) => paper.subject),
-    expected: expected.get(name)?.ids.size ?? 0,
-  }));
+  const sheets = sheetNames.map((name) => {
+    const columns = bySheet.get(name) ?? [];
+    const roll = expected.get(name);
+    const termOnly = !columns.length;
+    return {
+      name,
+      label: columns[0]?.label || roll?.label || name,
+      subjects: termOnly
+        ? [roll?.behaviorColumn ? "Behavior" : "", roll?.clubsColumn ? "Clubs" : ""].filter(Boolean)
+        : columns.map((paper) => paper.subject),
+      expected: roll?.ids.size ?? 0,
+    };
+  });
   const missing = [...expected.entries()]
     .map(([name, roll]) => ({ label: roll.label || name, count: [...roll.ids.keys()].filter((id) => !seen.get(name)?.has(id)).length }))
     .filter((entry) => entry.count > 0);

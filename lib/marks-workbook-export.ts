@@ -364,11 +364,24 @@ export async function prepareMarksWorkbookResponse(
     if (dsbaIds.size) return await prepareNurseryDsbaWorkbookResponse(auth, ids);
 
     const papers = primaryPapers;
-    const signature = new Set(papers.map((paper) => `${paper.term_id}|${paper.name}|${paper.kind}|${paper.held_on || ""}`));
-    if (signature.size !== 1) return new Response("Choose subjects from one assessment.", { status: 400 });
+    const sittingKeyOf = (paper: PaperRow) => `${paper.term_id}|${paper.name}|${paper.kind}|${paper.held_on || ""}`;
+    const classKeyOf = (paper: PaperRow) => `${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}`;
+    const sittings = new Map<string, PaperRow>();
+    for (const paper of papers) if (!sittings.has(sittingKeyOf(paper))) sittings.set(sittingKeyOf(paper), paper);
+    const multi = sittings.size > 1;
+    if (multi) {
+      if (new Set(papers.map((paper) => String(paper.term_id))).size !== 1) {
+        return new Response("Choose assessments from one term.", { status: 400 });
+      }
+      if (new Set(papers.map(classKeyOf)).size !== 1) {
+        return new Response("Several assessments can be combined for one class at a time.", { status: 400 });
+      }
+      if (papers.some((paper) => classSection(paper.class_code) !== "primary")) {
+        return new Response("Several assessments can be combined for primary classes only.", { status: 400 });
+      }
+    }
 
     const termId = String(papers[0].term_id);
-    const sample = papers[0];
     if (auth.office) {
       try {
         await ensureOtherMarkbooks(auth.supabase, termId, auth.userId);
@@ -379,17 +392,7 @@ export async function prepareMarksWorkbookResponse(
 
     // Pull Other subjects for the chosen classes when the picker only had Academic papers.
     if ((auth.office || !auth.allowedPaperIds) && shouldExpandOtherMarkbooks(papers.map((paper) => paper.subject_id))) {
-      const sittingRows = await fetchAll<PaperRow>((from, to) => {
-        let query = auth.supabase
-          .from("assessments")
-          .select("id, term_id, class_code, stream, campus, subject_id, name, kind, max_score, held_on, status")
-          .eq("term_id", termId)
-          .eq("name", sample.name)
-          .eq("kind", sample.kind);
-        query = sample.held_on ? query.eq("held_on", sample.held_on) : query.is("held_on", null);
-        return query.order("id").range(from, to);
-      });
-      const chosenKeys = new Set(papers.map((paper) => `${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}`));
+      const chosenKeys = new Set(papers.map(classKeyOf));
       const { data: kindRows } = await auth.supabase.from("subjects").select("id, kind").eq("active", true);
       const otherIds = new Set(
         (kindRows || [])
@@ -397,13 +400,26 @@ export async function prepareMarksWorkbookResponse(
           .map((row) => String(row.id)),
       );
       const have = new Set(papers.map((paper) => paper.id));
-      for (const row of sittingRows) {
-        if (have.has(row.id)) continue;
-        if (!chosenKeys.has(`${row.class_code}|${streamOf(row.stream)}|${operationalCampus(row.campus)}`)) continue;
-        if (!otherIds.has(row.subject_id)) continue;
-        if (auth.allowedPaperIds && !auth.allowedPaperIds.has(row.id)) continue;
-        papers.push(row);
-        have.add(row.id);
+      // One lookup per assessment so every sitting gets its Other subjects too.
+      for (const sample of [...sittings.values()]) {
+        const sittingRows = await fetchAll<PaperRow>((from, to) => {
+          let query = auth.supabase
+            .from("assessments")
+            .select("id, term_id, class_code, stream, campus, subject_id, name, kind, max_score, held_on, status")
+            .eq("term_id", termId)
+            .eq("name", sample.name)
+            .eq("kind", sample.kind);
+          query = sample.held_on ? query.eq("held_on", sample.held_on) : query.is("held_on", null);
+          return query.order("id").range(from, to);
+        });
+        for (const row of sittingRows) {
+          if (have.has(row.id)) continue;
+          if (!chosenKeys.has(classKeyOf(row))) continue;
+          if (!otherIds.has(row.subject_id)) continue;
+          if (auth.allowedPaperIds && !auth.allowedPaperIds.has(row.id)) continue;
+          papers.push(row);
+          have.add(row.id);
+        }
       }
     }
 
@@ -572,6 +588,10 @@ export async function prepareMarksWorkbookResponse(
       }
     }
 
+    // Locked or roll-less assessments are dropped above; combine only when several remain.
+    const usedSittings = new Set(usable.map(sittingKeyOf));
+    const combined = usedSittings.size > 1;
+    const first = usable[0];
     const bookPapers: MarksBookPaper[] = usable.map((paper) => {
       const meta = subjectMeta.get(paper.subject_id);
       const other = isCocurricularSubject(meta?.kind);
@@ -598,6 +618,17 @@ export async function prepareMarksWorkbookResponse(
         skillsFreeText: other && skills.length === 0,
         subjectId: paper.subject_id,
         commentSlot: classSection(paper.class_code) === "primary" ? commentSlotFor(paper.class_code, paper.subject_id) : null,
+        ...(combined
+          ? {
+              sitting: {
+                name: paper.name,
+                kind: paper.kind,
+                kindLabel: kindLabel(paper.kind),
+                heldOn: shortDay(paper.held_on),
+                heldOnIso: paper.held_on || "",
+              },
+            }
+          : {}),
       };
     });
     const bands: MarksBookBand[] = ((bandsQuery.data || []) as Record<string, unknown>[]).map(mapBand).map((band) => ({
@@ -606,15 +637,17 @@ export async function prepareMarksWorkbookResponse(
       max: band.max_score,
       midpoint: bandMidpoint(band),
     }));
-    const heldOn = shortDay(papers[0].held_on);
+    const sheetCount = `${usedSittings.size} assessments`;
+    const classHeading = classLabel(first.class_code, first.stream);
+    const workbookName = combined ? `${classHeading} - ${sheetCount}` : first.name;
     const bytes = await buildMarksWorkbook({
       termId,
       term: termQuery.data?.label || "Current term",
-      name: papers[0].name,
-      kind: papers[0].kind,
-      kindLabel: kindLabel(papers[0].kind),
-      heldOn,
-      heldOnIso: papers[0].held_on || "",
+      name: workbookName,
+      kind: first.kind,
+      kindLabel: kindLabel(first.kind),
+      heldOn: shortDay(first.held_on),
+      heldOnIso: first.held_on || "",
       preparedOn: longDay(kampalaToday()),
       papers: bookPapers,
       pupils: roll.map((pupil) => ({
@@ -632,7 +665,8 @@ export async function prepareMarksWorkbookResponse(
       activityComments,
     });
     const labels = [...new Set(bookPapers.map((paper) => paper.label))];
-    return workbookResponse(bytes, marksWorkbookFilename(papers[0].name, labels));
+    if (combined) return workbookResponse(bytes, marksWorkbookFilename(classHeading, [sheetCount]));
+    return workbookResponse(bytes, marksWorkbookFilename(first.name, labels));
   } catch (error) {
     console.error("[marks-workbook-export]", error);
     if (error instanceof MarksBookError || error instanceof NurseryDsbaBookError) {

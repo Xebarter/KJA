@@ -95,6 +95,24 @@ function errorMessage(text: string) {
   return trimmed.slice(0, 400);
 }
 
+type PreviewSheet = MarksPreview["sheets"][number];
+
+/** One-line summary of what a sheet will save. The Discipline & Clubs sheet has no marks, so it lists only term entries. */
+function sheetSummary(sheet: PreviewSheet, nursery: boolean) {
+  if (nursery) return `${nf(sheet.scores)} ${sheet.scores === 1 ? "code" : "codes"}${sheet.cleared ? ` · ${nf(sheet.cleared)} cleared` : ""}`;
+  const termOnly = sheet.subjects.length > 0 && sheet.subjects.every((subject) => subject === "Behavior" || subject === "Clubs");
+  const parts: string[] = [];
+  if (!termOnly) {
+    parts.push(`${nf(sheet.scores)} ${sheet.scores === 1 ? "mark" : "marks"}`);
+    if (sheet.missed) parts.push(`${nf(sheet.missed)} absent`);
+    if (sheet.cleared) parts.push(`${nf(sheet.cleared)} cleared`);
+  }
+  if (sheet.comments) parts.push(`${nf(sheet.comments)} ${sheet.comments === 1 ? "comment" : "comments"}`);
+  if (sheet.behavior) parts.push(`${nf(sheet.behavior)} behavior ${sheet.behavior === 1 ? "rating" : "ratings"}`);
+  if (sheet.clubs) parts.push(`${nf(sheet.clubs)} clubs ${sheet.clubs === 1 ? "list" : "lists"}`);
+  return parts.length ? parts.join(" · ") : "No changes";
+}
+
 function sizeLabel(bytes: number) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -176,6 +194,9 @@ export function UploadMarks({
   const sittings = useMemo(() => groupSittings(papers), [papers]);
   const [sittingKeyValue, setSittingKeyValue] = useState(sittings[0]?.key ?? "");
   const [picked, setPicked] = useState<string[]>(() => openPapers(sittings[0]).map((paper) => paper.id));
+  const [mode, setMode] = useState<"one" | "many">("one");
+  const [manyClass, setManyClass] = useState("");
+  const [manyPicked, setManyPicked] = useState<string[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<MarksPreview | null>(null);
   const [askSubmit, setAskSubmit] = useState(false);
@@ -187,6 +208,55 @@ export function UploadMarks({
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
+  const many = mode === "many";
+
+  // Primary classes that have at least one open markbook, for the several-assessments workbook.
+  const primaryClasses = useMemo(() => {
+    const found = new Map<string, { label: string; order: number; stream: string }>();
+    for (const entry of sittings) {
+      for (const group of entry.classes) {
+        if (!group.roll || group.nursery || group.papers.every((paper) => paper.nursery)) continue;
+        if (!group.papers.some((paper) => paper.status === "open")) continue;
+        if (!found.has(group.label)) found.set(group.label, { label: group.label, order: group.order, stream: group.stream });
+      }
+    }
+    return [...found.values()].sort((a, b) => a.order - b.order || a.stream.localeCompare(b.stream) || a.label.localeCompare(b.label));
+  }, [sittings]);
+  const canMany = primaryClasses.length > 0 && sittings.length > 1;
+  const activeManyClass = primaryClasses.find((entry) => entry.label === manyClass) ?? primaryClasses[0];
+
+  function manyOptionsFor(label: string) {
+    if (!label) return [];
+    return sittings.flatMap((entry) => {
+      const group = entry.classes.find((item) => item.label === label);
+      if (!group || !group.roll) return [];
+      const open = group.papers.filter((paper) => paper.status === "open");
+      if (!open.length) return [];
+      return [{ sitting: entry, open, locked: group.papers.length - open.length, roll: group.roll }];
+    });
+  }
+  const manyOptions = manyOptionsFor(activeManyClass?.label ?? "");
+  const manySelected = manyOptions.filter((option) => manyPicked.includes(option.sitting.key));
+  const manyPaperIds = manySelected.flatMap((option) => option.open.map((paper) => paper.id));
+  const manyLocked = manySelected.reduce((sum, option) => sum + option.locked, 0);
+  const manyAllOn = manyOptions.length > 0 && manySelected.length === manyOptions.length;
+
+  function startMany() {
+    const label = activeManyClass?.label ?? "";
+    setMode("many");
+    setManyClass(label);
+    setManyPicked(manyOptionsFor(label).map((option) => option.sitting.key));
+  }
+
+  function chooseManyClass(label: string) {
+    setManyClass(label);
+    setManyPicked(manyOptionsFor(label).map((option) => option.sitting.key));
+  }
+
+  function toggleMany(key: string) {
+    setManyPicked((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
+  }
+
   const sitting = sittings.find((entry) => entry.key === sittingKeyValue) ?? sittings[0];
   const available = openPapers(sitting);
   const chosen = available.filter((paper) => picked.includes(paper.id));
@@ -197,7 +267,7 @@ export function UploadMarks({
     : [];
   const subjectCount = chosen.length;
   const pupilCount = chosenClasses.reduce((sum, group) => sum + group.roll, 0);
-  const sittingNurseryOnly = Boolean(
+  const sittingNurseryOnly = !many && Boolean(
     sitting?.classes.length && sitting.classes.every((group) => group.nursery || group.papers.every((paper) => paper.nursery)),
   );
   const chosenNurseryOnly = chosen.length > 0 && chosen.every((paper) => paper.nursery);
@@ -302,11 +372,14 @@ export function UploadMarks({
   const otherWithoutSkills = otherChosen.filter((paper) => paper.skillCount < 1);
   const otherWithSkills = otherChosen.filter((paper) => paper.skillCount > 0);
   const handed = preview?.sheets.reduce((sum, sheet) => sum + sheet.scores + sheet.missed, 0) ?? 0;
-  const actionCount = handed + (preview?.behavior || 0) || preview?.ready || 0;
-  const previewNursery = Boolean(preview?.nursery || chosenNurseryOnly);
+  const termSaves = (preview?.behavior || 0) + (preview?.clubs || 0);
+  const actionCount = handed + termSaves || preview?.ready || 0;
+  const termWhat = preview?.behavior && preview?.clubs ? "behavior and clubs" : preview?.clubs ? "clubs" : "behavior";
+  const previewNursery = Boolean(preview?.nursery || (!many && chosenNurseryOnly));
+  const downloadIds = many ? manyPaperIds : chosen.map((paper) => paper.id);
 
   async function download() {
-    if (!chosen.length || busy) return;
+    if (!downloadIds.length || busy) return;
     setBusy("download");
     setError("");
     setOk("");
@@ -314,7 +387,7 @@ export function UploadMarks({
       const response = await fetch(sheetPath, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ papers: chosen.map((paper) => paper.id) }),
+        body: JSON.stringify({ papers: downloadIds }),
       });
       const type = (response.headers.get("content-type") || "").toLowerCase();
       if (!response.ok) {
@@ -341,7 +414,7 @@ export function UploadMarks({
       }
       const filename = filenameFromDisposition(
         response.headers.get("content-disposition"),
-        chosenNurseryOnly ? "KJA nursery skills.xlsx" : "KJA marks.xlsx",
+        !many && chosenNurseryOnly ? "KJA nursery skills.xlsx" : "KJA marks.xlsx",
       );
       const outcome = await saveClientDownload(blob, filename);
       if (outcome === "canceled") {
@@ -444,6 +517,73 @@ export function UploadMarks({
               </p>
             </div>
           </div>
+          {canMany ? (
+            <div className="asm-chips" role="group" aria-label="Workbook type">
+              <button type="button" className={`asm-chip${!many ? " is-on" : ""}`} aria-pressed={!many} disabled={busy !== ""} onClick={() => setMode("one")}>
+                One assessment
+              </button>
+              <button type="button" className={`asm-chip${many ? " is-on" : ""}`} aria-pressed={many} disabled={busy !== ""} onClick={startMany}>
+                Several assessments, one class
+              </button>
+            </div>
+          ) : null}
+          {many ? (
+            <>
+              <label className="ofc-field">
+                <span>Class</span>
+                <select value={activeManyClass?.label ?? ""} disabled={busy !== ""} onChange={(event) => chooseManyClass(event.target.value)}>
+                  {primaryClasses.map((entry) => (
+                    <option key={entry.label} value={entry.label}>{entry.label}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="asm-streams">
+                <label className="asm-master">
+                  <input
+                    type="checkbox"
+                    checked={manyAllOn}
+                    ref={(node) => { if (node) node.indeterminate = manySelected.length > 0 && !manyAllOn; }}
+                    disabled={!manyOptions.length || busy !== ""}
+                    onChange={(event) => setManyPicked(event.target.checked ? manyOptions.map((option) => option.sitting.key) : [])}
+                  />
+                  <span>All assessments</span>
+                </label>
+                {manyOptions.map((option) => (
+                  <div key={option.sitting.key} className="asm-stream">
+                    <label className="asm-master">
+                      <input
+                        type="checkbox"
+                        checked={manyPicked.includes(option.sitting.key)}
+                        disabled={busy !== ""}
+                        onChange={() => toggleMany(option.sitting.key)}
+                      />
+                      <span>
+                        <strong>{option.sitting.name}</strong>
+                        <small>
+                          {[option.sitting.kindLabel, option.sitting.heldOn].filter(Boolean).join(" · ")}
+                          {` · ${nf(option.open.length)} ${option.open.length === 1 ? "subject" : "subjects"}`}
+                          {option.locked ? ` · ${nf(option.locked)} locked or submitted, skipped` : ""}
+                        </small>
+                      </span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+              <p className="asm-note">
+                {manySelected.length
+                  ? `${activeManyClass?.label} · ${nf(manySelected.length)} ${manySelected.length === 1 ? "assessment" : "assessments"} · ${nf(manyPaperIds.length)} markbooks · ${nf(manyOptions[0]?.roll || 0)} pupils${manyLocked ? ` · ${nf(manyLocked)} locked or submitted markbooks skipped` : ""}`
+                  : "Choose the assessments to put in the workbook."}
+              </p>
+              <p className="asm-note">
+                Every assessment gets its own sheet. Behavior and clubs are on the last sheet, Discipline &amp; Clubs, so they are saved once for the term.
+              </p>
+              <button type="button" className="asm-commit" disabled={!manyPaperIds.length || busy !== ""} onClick={download}>
+                <i className={`fa-solid ${busy === "download" ? "fa-spinner fa-spin" : "fa-file-arrow-down"}`} aria-hidden="true" />
+                {busy === "download" ? "Preparing the workbook" : "Download class workbook"}
+              </button>
+            </>
+          ) : (
+          <>
           <label className="ofc-field">
             <span>Assessment</span>
             <select value={sitting?.key ?? ""} onChange={(event) => chooseSitting(event.target.value)}>
@@ -578,6 +718,8 @@ export function UploadMarks({
             <i className={`fa-solid ${busy === "download" ? "fa-spinner fa-spin" : "fa-file-arrow-down"}`} aria-hidden="true" />
             {busy === "download" ? "Preparing the workbook" : sittingNurseryOnly ? "Download skills workbook" : "Download workbook"}
           </button>
+          </>
+          )}
         </div>
         <div className="asm-upload-file">
           <div className="asm-step">
@@ -631,11 +773,7 @@ export function UploadMarks({
                   <li key={`${sheet.label}-${index}`}>
                     <strong>{sheet.label}</strong>
                     <small>{sheet.subjects.join(" · ")}</small>
-                    <em>
-                      {previewNursery
-                        ? `${nf(sheet.scores)} ${sheet.scores === 1 ? "code" : "codes"}${sheet.cleared ? ` · ${nf(sheet.cleared)} cleared` : ""}`
-                        : `${nf(sheet.scores)} ${sheet.scores === 1 ? "mark" : "marks"}${sheet.missed ? ` · ${nf(sheet.missed)} absent` : ""}${sheet.cleared ? ` · ${nf(sheet.cleared)} cleared` : ""}${sheet.comments ? ` · ${nf(sheet.comments)} ${sheet.comments === 1 ? "comment" : "comments"}` : ""}${sheet.behavior ? ` · ${nf(sheet.behavior)} behavior ${sheet.behavior === 1 ? "rating" : "ratings"}` : ""}`}
-                    </em>
+                    <em>{sheetSummary(sheet, previewNursery)}</em>
                   </li>
                 ))}
               </ul>
@@ -660,7 +798,7 @@ export function UploadMarks({
               {preview.ready && !preview.issueCount ? (
                 <button type="button" className="asm-commit" disabled={busy !== ""} onClick={() => setAskSubmit(true)}>
                   <i className="fa-solid fa-paper-plane" aria-hidden="true" />
-                  {previewNursery ? "Submit skill codes" : preview.comments && !handed && !preview.behavior ? "Save comments" : preview.behavior ? "Submit marks & behavior" : "Submit marks"}
+                  {previewNursery ? "Submit skill codes" : preview.comments && !handed && !termSaves ? "Save comments" : termSaves ? `Submit marks & ${termWhat}` : "Submit marks"}
                 </button>
               ) : null}
             </div>
@@ -680,7 +818,7 @@ export function UploadMarks({
           <div className="asm-dialog" role="dialog" aria-modal="true" aria-labelledby="marks-submit-title">
             <header>
               <p>Workbook</p>
-              <h2 id="marks-submit-title">{previewNursery ? "Submit these skill codes" : preview.comments && !handed && !preview.behavior ? "Save these comments" : preview.behavior ? "Submit these marks and behavior ratings" : "Submit these marks"}</h2>
+              <h2 id="marks-submit-title">{previewNursery ? "Submit these skill codes" : preview.comments && !handed && !termSaves ? "Save these comments" : termSaves ? `Submit these marks and term ${termWhat}` : "Submit these marks"}</h2>
               <span>{preview.name}{preview.detail ? ` · ${preview.detail}` : ""}</span>
             </header>
             <ul>
@@ -688,17 +826,16 @@ export function UploadMarks({
                 <li key={`${sheet.label}-${index}`}>
                   <strong>{sheet.label}</strong>
                   <small>{sheet.subjects.join(" · ")}</small>
-                  <em>
-                    {previewNursery
-                      ? `${nf(sheet.scores)} ${sheet.scores === 1 ? "code" : "codes"}${sheet.cleared ? ` · ${nf(sheet.cleared)} cleared` : ""}`
-                      : `${nf(sheet.scores)} ${sheet.scores === 1 ? "mark" : "marks"}${sheet.missed ? ` · ${nf(sheet.missed)} absent` : ""}${sheet.cleared ? ` · ${nf(sheet.cleared)} cleared` : ""}${sheet.comments ? ` · ${nf(sheet.comments)} ${sheet.comments === 1 ? "comment" : "comments"}` : ""}${sheet.behavior ? ` · ${nf(sheet.behavior)} behavior ${sheet.behavior === 1 ? "rating" : "ratings"}` : ""}`}
-                  </em>
+                  <em>{sheetSummary(sheet, previewNursery)}</em>
                 </li>
               ))}
             </ul>
             <p>
-              {preview.behavior
-                ? `${nf(preview.behavior)} term behavior ${preview.behavior === 1 ? "rating" : "ratings"} will be saved to report cards.${handed ? " Marks are submitted and remain locked until the office unlocks them." : " No marks are being submitted."}`
+              {termSaves
+                ? `${[
+                    preview.behavior ? `${nf(preview.behavior)} term behavior ${preview.behavior === 1 ? "rating" : "ratings"}` : "",
+                    preview.clubs ? `${nf(preview.clubs)} term clubs ${preview.clubs === 1 ? "list" : "lists"}` : "",
+                  ].filter(Boolean).join(" and ")} will be saved to report cards.${handed ? " Marks are submitted and remain locked until the office unlocks them." : " No marks are being submitted."}`
                 : handed
                 ? previewNursery
                   ? "Every skill code in this workbook is handed in. The sitting shows as submitted until the office unlocks it."
