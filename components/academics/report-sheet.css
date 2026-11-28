@@ -1226,14 +1226,14 @@ article.acd-sheet.is-primary .acd-sheet-watermark img {
   mix-blend-mode: multiply;
   filter: none;
 }
-article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks {
+article.acd-sheet .acd-sheet-edge-watermarks {
   position: absolute;
   inset: 0;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
 }
-article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks img {
+article.acd-sheet .acd-sheet-edge-watermarks img {
   position: absolute;
   display: block;
   height: auto;
@@ -1241,8 +1241,9 @@ article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks img {
   opacity: .22;
   mix-blend-mode: multiply;
   user-select: none;
+  pointer-events: none;
 }
-article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks .is-left {
+article.acd-sheet .acd-sheet-edge-watermarks .is-left {
   top: 50%;
   left: -3mm;
   width: 65mm;
@@ -1251,7 +1252,7 @@ article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks .is-left 
   object-position: left center;
   transform: translateY(-50%);
 }
-article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks .is-right {
+article.acd-sheet .acd-sheet-edge-watermarks .is-right {
   top: 50%;
   right: -3mm;
   width: 65mm;
@@ -1260,7 +1261,7 @@ article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks .is-right
   object-position: right center;
   transform: translateY(-50%);
 }
-article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks .is-bottom {
+article.acd-sheet .acd-sheet-edge-watermarks .is-bottom {
   right: 0;
   bottom: -5mm;
   left: 0;
@@ -1268,6 +1269,24 @@ article.acd-sheet.is-lower-primary .acd-sheet-lower-primary-watermarks .is-botto
   max-height: 34%;
   margin: 0 auto;
   object-position: center bottom;
+}
+/* Upper-primary art has a wide transparent margin on the inner side, so the
+   box is wider and the drawing is pinned to the outer edge. */
+article.acd-sheet.is-upper-primary .acd-sheet-edge-watermarks .is-right {
+  width: 76mm;
+  max-height: 54%;
+  opacity: .44;
+}
+article.acd-sheet.is-upper-primary .acd-sheet-edge-watermarks .is-bottom {
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  object-fit: contain;
+  object-position: center bottom;
+  opacity: .26;
 }
 article.acd-sheet.is-primary .acd-sheet-banner {
   border-top: 3px solid var(--primary-header-gold);
@@ -1350,26 +1369,24 @@ article.acd-sheet.is-primary .acd-sheet-title h2::after {
   height: 1px;
   background: linear-gradient(90deg, var(--primary-header-green), var(--primary-header-gold), var(--primary-header-red));
 }
+article.acd-sheet.is-primary {
+  --primary-title-indigo: #103b8c;
+}
 article.acd-sheet.is-primary .acd-sheet-term {
-  color: var(--primary-header-green-deep);
+  color: var(--primary-title-indigo);
 }
 article.acd-sheet.is-primary .acd-sheet-identity {
   border-bottom: 1px solid rgba(11, 125, 56, .22);
 }
 article.acd-sheet.is-primary .acd-sheet-title h2 {
-  color: var(--origin-primary);
+  color: var(--primary-title-indigo);
 }
-article.acd-sheet.is-primary .acd-sheet-kicker {
-  color: var(--primary-header-green-deep);
-}
-article.acd-sheet.is-primary .acd-sheet-record > .acd-sheet-kicker {
-  color: var(--origin-primary);
-}
-article.acd-sheet.is-primary .acd-sheet-scale > .acd-sheet-kicker {
-  color: var(--primary-header-gold-deep);
-}
-article.acd-sheet.is-primary .acd-sheet-activities > .acd-sheet-kicker {
-  color: var(--primary-header-green-deep);
+article.acd-sheet.is-primary .acd-sheet-kicker,
+article.acd-sheet.is-primary .acd-sheet-record > .acd-sheet-kicker,
+article.acd-sheet.is-primary .acd-sheet-scale > .acd-sheet-kicker,
+article.acd-sheet.is-primary .acd-sheet-activities > .acd-sheet-kicker,
+article.acd-sheet.is-primary .acd-sheet-figures dt {
+  color: var(--primary-title-indigo);
 }
 article.acd-sheet.is-primary .acd-sheet-title h2,
 article.acd-sheet.is-primary .acd-sheet-term,
@@ -1398,8 +1415,8 @@ article.acd-sheet.is-primary {
   --rec-head: #fff4cc;
   --rec-head-result: #ffe7a6;
   --rec-head-band: #dff6e8;
-  --rec-head-ink: #3a3218;
-  --rec-head-muted: #1d6a3c;
+  --rec-head-ink: #103b8c;
+  --rec-head-muted: #103b8c;
   --rec-gold: #f2be35;
   --rec-gold-soft: #f6d98a;
   --rec-line: #e3e9f1;
@@ -1651,23 +1668,24 @@ article.acd-sheet.is-primary .acd-sheet-coco-table thead th {
     linear-gradient(0deg, transparent 0 15px, rgba(18, 165, 75, .16) 15px 16px, transparent 16px 31px, rgba(212, 160, 23, .16) 31px 32px),
     linear-gradient(90deg, #f4fbf6, #fff9ee);
   background-size: 32px 32px, 32px 32px, 100% 100%;
-  color: var(--origin-primary);
-  border-bottom: 1px solid var(--origin-primary);
+  color: var(--primary-title-indigo);
+  border-bottom: 1px solid var(--primary-title-indigo);
 }
 article.acd-sheet.is-primary .acd-sheet-report h3 {
-  border-bottom-color: rgba(36, 99, 166, .28);
+  border-bottom-color: rgba(16, 59, 140, .28);
 }
 article.acd-sheet.is-primary .acd-sheet-report h3 span {
-  color: var(--origin-primary);
+  color: var(--primary-title-indigo);
 }
 article.acd-sheet.is-primary .acd-sheet-principal h3 {
-  border-bottom-color: rgba(190, 18, 60, .28);
+  border-bottom-color: rgba(16, 59, 140, .28);
 }
-article.acd-sheet.is-primary .acd-sheet-fees > div:first-child h3 {
-  color: var(--primary-header-gold-deep);
+article.acd-sheet.is-primary .acd-sheet-principal h3 span {
+  color: var(--primary-title-indigo);
 }
+article.acd-sheet.is-primary .acd-sheet-fees > div:first-child h3,
 article.acd-sheet.is-primary .acd-sheet-fees > div:last-child h3 {
-  color: var(--primary-header-green-deep);
+  color: var(--primary-title-indigo);
 }
 article.acd-sheet.is-primary .acd-sheet-report h3 em {
   color: var(--sheet-muted);
@@ -1689,6 +1707,11 @@ article.acd-sheet.is-primary .acd-sheet-fees {
 }
 article.acd-sheet.is-primary .acd-sheet-fees > div + div {
   border-left-color: rgba(41, 38, 42, .14);
+}
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-fees {
+  background:
+    linear-gradient(90deg, var(--origin-primary) 0 36%, var(--sheet-green) 36% 67%, var(--origin-gold) 67% 84%, var(--sheet-red) 84%) top / 100% 2px no-repeat,
+    rgba(255, 255, 255, .62);
 }
 article.acd-sheet.is-primary .acd-sheet-next {
   color: var(--primary-header-red-deep);
@@ -1755,24 +1778,32 @@ article.acd-sheet.is-primary .acd-sheet-sign-hint {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-table-wrap {
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-table-wrap,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-table-wrap {
   background: transparent;
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td {
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-record tbody tr td {
   background: rgba(255, 255, 255, .5);
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr:nth-child(even) td {
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr:nth-child(even) td,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-record tbody tr:nth-child(even) td {
   background: rgba(246, 248, 251, .56);
 }
 article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td.is-score,
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td.is-grade {
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td.is-grade,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-record tbody tr td.is-score,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-record tbody tr td.is-grade {
   background: rgba(238, 243, 250, .62);
 }
 article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr:nth-child(even) td.is-score,
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr:nth-child(even) td.is-grade {
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr:nth-child(even) td.is-grade,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-record tbody tr:nth-child(even) td.is-score,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-record tbody tr:nth-child(even) td.is-grade {
   background: rgba(232, 239, 248, .66);
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table thead th {
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table thead th,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-coco-table thead th {
   background: linear-gradient(
     90deg,
     rgba(230, 248, 238, .64),
@@ -1780,10 +1811,12 @@ article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table thead th {
     rgba(255, 232, 238, .64)
   );
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table td {
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table td,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-coco-table td {
   background: rgba(255, 255, 255, .42);
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-signs > div {
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-signs > div,
+article.acd-sheet.is-primary.is-upper-primary .acd-sheet-signs > div {
   background: linear-gradient(180deg, rgba(251, 250, 249, .38), rgba(255, 255, 255, .46));
 }
 article.acd-sheet.is-primary .acd-sheet-edge::after {
@@ -2594,7 +2627,7 @@ article.acd-sheet.is-nursery-dsba .acd-nur-fees {
   article.acd-sheet .acd-sheet-rules,
   article.acd-sheet .acd-sheet-title,
   article.acd-sheet .acd-sheet-watermark img,
-  article.acd-sheet .acd-sheet-lower-primary-watermarks img,
+  article.acd-sheet .acd-sheet-edge-watermarks img,
   article.acd-sheet .acd-sheet-meter,
   article.acd-sheet .acd-grade,
   article.acd-sheet .acd-sheet-crest,

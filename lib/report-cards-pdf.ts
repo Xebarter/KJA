@@ -653,7 +653,7 @@ export async function buildReportCardsPdf(
         ink: ORIGIN_CHARCOAL,
         muted: ORIGIN_MUTED,
         accent: ORIGIN_BURGUNDY,
-        accentInk: ORIGIN_BURGUNDY_DEEP,
+        accentInk: rgb(16 / 255, 59 / 255, 140 / 255),
         paper: WHITE,
         head: ORIGIN_GREY,
         line: ORIGIN_LINE,
@@ -1064,7 +1064,7 @@ export async function buildReportCardsPdf(
     y = actTop - actH;
 
     y -= gap;
-    page!.drawText("CLASS TEACHER'S REPORT", { x: M, y: y - 8, size: 6.5, font: bold, color: theme.accentInk });
+    page!.drawText(input.nursery ? "CLASS TEACHER'S REPORT" : "CLASS TEACHER'S COMMENT", { x: M, y: y - 8, size: 6.5, font: bold, color: theme.accentInk });
     if (card.class_teacher_name) {
       const teacher = fit(card.class_teacher_name, bold, 8, 180);
       page!.drawText(teacher, { x: W - M - bold.widthOfTextAtSize(teacher, 8), y: y - 8, size: 8, font: bold, color: theme.ink });

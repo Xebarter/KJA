@@ -320,7 +320,9 @@ function SheetMasthead({
 
 export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; nursery: boolean; portrait?: ReactNode; qr?: ReactNode }) {
   const place = classLabel(card.class_code, card.stream);
-  const lowerPrimary = !nursery && gradeBandSection(card.class_code) === "lower";
+  const section = nursery ? "nursery" : gradeBandSection(card.class_code);
+  const lowerPrimary = section === "lower";
+  const upperPrimary = section === "upper";
   const headSignatureSrc = nursery
     ? nurseryHeadSignatureSrc(card.campus)
     : primaryHeadSignatureSrc(card.class_code, card.campus);
@@ -473,13 +475,13 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
   }
 
   return (
-    <article className={`acd-sheet${nursery ? "" : " is-primary"}${lowerPrimary ? " is-lower-primary" : ""}`} aria-label={`${card.pupil_name}, ${sheetTitle}`}>
+    <article className={`acd-sheet${nursery ? "" : " is-primary"}${lowerPrimary ? " is-lower-primary" : ""}${upperPrimary ? " is-upper-primary" : ""}`} aria-label={`${card.pupil_name}, ${sheetTitle}`}>
       <div className="acd-sheet-edge">
-        {lowerPrimary ? (
-          <div className="acd-sheet-lower-primary-watermarks" aria-hidden="true">
-            <img className="is-left" src="/lower_primary_report/left.png" alt="" />
-            <img className="is-right" src="/lower_primary_report/right.png" alt="" />
-            <img className="is-bottom" src="/lower_primary_report/bottom.png" alt="" />
+        {lowerPrimary || upperPrimary ? (
+          <div className="acd-sheet-edge-watermarks" aria-hidden="true">
+            {lowerPrimary ? <img className="is-left" src="/lower_primary_report/left.png" alt="" /> : null}
+            <img className="is-right" src={lowerPrimary ? "/lower_primary_report/right.png" : "/upper_primary_report/right.png"} alt="" />
+            <img className="is-bottom" src={lowerPrimary ? "/lower_primary_report/bottom.png" : "/upper_primary_report/bottom.png"} alt="" />
           </div>
         ) : null}
         <div className="acd-sheet-watermark" aria-hidden="true">
@@ -689,7 +691,7 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
 
           <section className="acd-sheet-report">
             <h3>
-              <span>Class teacher&apos;s report</span>
+              <span>{nursery ? "Class teacher\u2019s report" : "Class teacher\u2019s comment"}</span>
               {card.class_teacher_name ? <em>{card.class_teacher_name}</em> : null}
             </h3>
             <p className={card.class_teacher_comment ? "has-copy" : "is-blank"}>{card.class_teacher_comment || ""}</p>

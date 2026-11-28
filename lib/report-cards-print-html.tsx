@@ -19,11 +19,13 @@ let cachedCss: string | null = null;
 let cachedCrest: string | null = null;
 let cachedNurseryArt: Map<string, string> | null = null;
 let cachedLowerPrimaryArt: Map<string, string> | null = null;
+let cachedUpperPrimaryArt: Map<string, string> | null = null;
 let cachedSignatures: Map<string, string> | null = null;
 let cssReady: Promise<string> | null = null;
 let crestReady: Promise<string> | null = null;
 let nurseryArtReady: Promise<Map<string, string>> | null = null;
 let lowerPrimaryArtReady: Promise<Map<string, string>> | null = null;
+let upperPrimaryArtReady: Promise<Map<string, string>> | null = null;
 let signaturesReady: Promise<Map<string, string>> | null = null;
 
 async function inlineFontUrls(css: string) {
@@ -182,6 +184,26 @@ async function lowerPrimaryArtDataUris() {
   return lowerPrimaryArtReady;
 }
 
+async function upperPrimaryArtDataUris() {
+  if (cachedUpperPrimaryArt) return cachedUpperPrimaryArt;
+  if (upperPrimaryArtReady) return upperPrimaryArtReady;
+  upperPrimaryArtReady = (async () => {
+    const dir = path.join(process.cwd(), "public/upper_primary_report");
+    const names = ["right.png", "bottom.png"];
+    const entries = await Promise.all(
+      names.map(async (name) => {
+        const bytes = await readFile(path.join(dir, name));
+        return [`/upper_primary_report/${name}`, `data:image/png;base64,${bytes.toString("base64")}`] as const;
+      }),
+    );
+    cachedUpperPrimaryArt = new Map(entries);
+    return cachedUpperPrimaryArt;
+  })().finally(() => {
+    upperPrimaryArtReady = null;
+  });
+  return upperPrimaryArtReady;
+}
+
 function inlineImageAssets(html: string, art: Map<string, string>) {
   let next = html;
   for (const [fileUrl, data] of art) {
@@ -202,13 +224,16 @@ export async function buildReportPrintHtml(input: {
   cards: StreamReportCard[];
   photos: Map<string, Uint8Array>;
 }): Promise<string> {
-  const [css, crest, nurseryArt, schoolSigns, lowerPrimaryArt] = await Promise.all([
+  const [css, crest, nurseryArt, schoolSigns, lowerPrimaryArt, upperPrimaryArt] = await Promise.all([
     printStyles(),
     crestDataUri(),
     input.nursery ? nurseryArtDataUris() : Promise.resolve(new Map<string, string>()),
     signatureDataUris(),
     !input.nursery && input.cards.some((card) => gradeBandSection(card.class_code) === "lower")
       ? lowerPrimaryArtDataUris()
+      : Promise.resolve(new Map<string, string>()),
+    !input.nursery && input.cards.some((card) => gradeBandSection(card.class_code) === "upper")
+      ? upperPrimaryArtDataUris()
       : Promise.resolve(new Map<string, string>()),
   ]);
   const qrs = await Promise.all(
@@ -244,6 +269,7 @@ export async function buildReportPrintHtml(input: {
   const withArt = inlineImageAssets(withCrest, nurseryArt);
   const withSigns = inlineImageAssets(withArt, schoolSigns);
   const withLowerPrimaryArt = inlineImageAssets(withSigns, lowerPrimaryArt);
+  const withEdgeArt = inlineImageAssets(withLowerPrimaryArt, upperPrimaryArt);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -251,6 +277,6 @@ export async function buildReportPrintHtml(input: {
 <meta charset="utf-8" />
 <style>${css}</style>
 </head>
-<body>${withLowerPrimaryArt}</body>
+<body>${withEdgeArt}</body>
 </html>`;
 }
