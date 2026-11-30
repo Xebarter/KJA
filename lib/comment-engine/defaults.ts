@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS } from "./bands";
 import { nurseryClassTeacherTemplates } from "./nursery-defaults";
-import { SUBJECT_SCORE_COMMENTS } from "./subject-score-comments";
+import { SUBJECT_TEACHER_COMMENTS, SUBJECT_TEACHER_WORDS } from "./subject-teacher-comments";
 import type { CommentConfig, CommentRule, CommentTemplate } from "./types";
 
 function t(partial: Partial<CommentTemplate> & Pick<CommentTemplate, "id" | "comment_type" | "template_text">): CommentTemplate {
@@ -26,26 +26,21 @@ function r(partial: CommentRule): CommentRule {
 /** In-memory default config for tests and preview when DB seed is unavailable. */
 export function defaultCommentConfig(): CommentConfig {
   const templates: CommentTemplate[] = [
-    // Per-mark bank: every percentage from 1–100 has its own two-word teacher's comment.
-    ...SUBJECT_SCORE_COMMENTS.map((row) =>
-      t({
-        id: `s-score-${row.score}`,
-        comment_type: "subject_teacher",
-        template_group: `score_${row.score}`,
-        band_code: row.band,
-        template_text: row.text,
-        exact_words: 2,
-        sort_order: row.score,
-      }),
+    // Subject teacher's comment: short remarks picked by the pupil's band (1–2 words).
+    ...Object.entries(SUBJECT_TEACHER_COMMENTS).flatMap(([band, phrases]) =>
+      phrases.map((phrase, index) =>
+        t({
+          id: `s-${band}-${index + 1}`,
+          comment_type: "subject_teacher",
+          template_group: "band",
+          band_code: band,
+          template_text: phrase,
+          min_words: SUBJECT_TEACHER_WORDS.min_words,
+          max_words: SUBJECT_TEACHER_WORDS.max_words,
+          sort_order: index + 1,
+        }),
+      ),
     ),
-
-    // Band fallbacks when a numeric mark is missing or outside 1–100
-    t({ id: "s-ex-1", comment_type: "subject_teacher", band_code: "excellent", template_text: "Excellent work", exact_words: 2, sort_order: 1 }),
-    t({ id: "s-vg-1", comment_type: "subject_teacher", band_code: "very_good", template_text: "Very good", exact_words: 2, sort_order: 1 }),
-    t({ id: "s-g-1", comment_type: "subject_teacher", band_code: "good", template_text: "Good progress", exact_words: 2, sort_order: 1 }),
-    t({ id: "s-f-1", comment_type: "subject_teacher", band_code: "fair", template_text: "Fair performance", exact_words: 2, sort_order: 1 }),
-    t({ id: "s-n-1", comment_type: "subject_teacher", band_code: "needs_improvement", template_text: "Needs improvement", exact_words: 2, sort_order: 1 }),
-    t({ id: "s-w-1", comment_type: "subject_teacher", band_code: "weak", template_text: "Requires support", exact_words: 2, sort_order: 1 }),
 
     t({ id: "c-score-50", comment_type: "cocurricular", template_group: "score_50", band_code: "needs_improvement", template_text: "{first_name} has taken little part in co-curricular activities this term and should join more regularly next term.", min_words: 12, max_words: 22, exact_sentences: 1, sort_order: 1 }),
     t({ id: "c-score-51", comment_type: "cocurricular", template_group: "score_51", band_code: "needs_improvement", template_text: "{first_name} has shown limited confidence in co-curricular activities this term and needs regular practice moving forward.", min_words: 12, max_words: 22, exact_sentences: 1, sort_order: 1 }),

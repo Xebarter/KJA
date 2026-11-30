@@ -1,12 +1,13 @@
 # Report card commenting engine
 
-Deterministic comments for KJA report cards: subject (2 words), co-curricular (one sentence with the child’s first name), class teacher (3 sentences), headteacher (12 words). Nursery DSBA cards use a separate progress-code class-teacher engine (see below).
+Deterministic comments for KJA report cards: subject teacher's comment (1–2 words, chosen by mark band), co-curricular (one sentence with the child’s first name), class teacher (3 sentences), headteacher (12 words). Nursery DSBA cards use a separate progress-code class-teacher engine (see below).
 
 ## Setup
 
 1. Run `supabase/0025_comment_engine.sql` on the database.
 2. Run `supabase/0026_cocurricular_skills.sql` for co-curricular marks and term skills.
 3. Run `supabase/0085_primary_comment_gender.sql` for gendered class-teacher variants (optional but recommended).
+3a. Run `supabase/0101_simple_subject_teacher_comments.sql` so primary subject teacher's comments use the short band remarks.
 4. Open **Academics → Comments** to review the active template bank and rules.
 4. On a draft report card, enter co-curricular activities with:
    - a **mark** (score / out of), like other subjects
@@ -56,7 +57,7 @@ Generation fails validation if the rendered sentence does not contain that name.
 
 | Comment | Constraint |
 |---------|------------|
-| Subject teacher | Exactly 2 words |
+| Subject teacher | 1–2 words (e.g. Excellent, Very good, Good work, Fair progress, Needs support) |
 | Co-curricular | About 12–22 words, exactly 1 sentence, first name required |
 | Class teacher | Exactly 3 sentences |
 | Headteacher | Exactly 12 words |

@@ -276,10 +276,21 @@ export async function startProxy(config: ProxyConfig): Promise<ProxyHandle> {
       if (result.failed) {
         const failed = store.pendingOutbox().find((row) => row.status === "failed" && row.error);
         const detail = failed?.error || "";
-        lastError =
-          /PGRST301|JWT/i.test(detail)
-            ? "Sign-in token was malformed during sync. Click Retry, or sign out and back in."
-            : "Some changes could not sync.";
+        let reason = "";
+        try {
+          reason = String((JSON.parse(detail) as { message?: unknown }).message || "");
+        } catch {
+          reason = detail;
+        }
+        let table = "";
+        try {
+          table = (failed && parseRestTable(new URL(failed.url).pathname)) || "";
+        } catch {
+          table = "";
+        }
+        lastError = /PGRST301|JWT/i.test(detail)
+          ? "Sign-in token was malformed during sync. Click Retry, or sign out and back in."
+          : `Some changes could not sync${table ? ` (${table})` : ""}${reason ? `: ${reason.slice(0, 160)}` : "."}`;
       } else lastError = null;
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);

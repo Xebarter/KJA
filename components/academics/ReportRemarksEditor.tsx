@@ -13,7 +13,7 @@ type RemarkAction = (formData: FormData) => Promise<{ error?: string; ok?: strin
 function formatScore(score: number | null, nursery: boolean) {
   if (score === null || Number.isNaN(score)) return "-";
   if (nursery) return score >= 75 ? "Exceeding" : score >= 50 ? "Secure" : score >= 25 ? "Developing" : "Beginning";
-  return `${Math.round(score * 10) / 10}%`;
+  return `${Math.round(score)}%`;
 }
 
 function ordinal(value: number) {

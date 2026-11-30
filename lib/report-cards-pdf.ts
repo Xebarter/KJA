@@ -12,6 +12,7 @@ import {
   gradeBandSection,
   gradeBandSectionsToLoad,
   num,
+  roundReportMark,
   scaleBands,
   type ReportPart,
   type ReportSet,
@@ -75,6 +76,8 @@ export type StreamReportCard = {
   overall_score: number | null;
   overall_aggregate?: number | null;
   overall_grade?: string | null;
+  /** Mean aggregate for this term, class, and stream. */
+  class_aggregate_average?: number | null;
   overall_position: number | null;
   status: string;
   lines: StreamReportLine[];
@@ -210,14 +213,14 @@ function wrap(text: string, font: PDFFont, size: number, width: number, maxLines
 function formatScore(score: number | null, nursery: boolean) {
   if (score === null || Number.isNaN(score)) return "-";
   if (nursery) return score >= 75 ? "Exceeding" : score >= 50 ? "Secure" : score >= 25 ? "Developing" : "Beginning";
-  const value = num(score) ?? score;
-  return `${value}%`;
+  const value = roundReportMark(score);
+  return value == null ? "-" : `${value}%`;
 }
 
 function formatMark(score: number | null) {
   if (score === null || Number.isNaN(score)) return "-";
-  const value = num(score);
-  return value == null ? String(score) : String(value);
+  const value = roundReportMark(score);
+  return value == null ? "-" : String(value);
 }
 
 async function rowsIn<T>(ids: string[], load: (slice: string[], from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>) {
@@ -227,6 +230,33 @@ async function rowsIn<T>(ids: string[], load: (slice: string[], from: number, to
     rows.push(...await fetchAll<T>((from, to) => load(slice, from, to)));
   }
   return rows;
+}
+
+/** Mean of class aggregates, to one decimal. Pupils with no aggregate are left out. */
+export function classAggregateAverage(values: unknown[]): number | null {
+  const scored = values.map((value) => num(value)).filter((value): value is number => value !== null);
+  if (!scored.length) return null;
+  return Math.round((scored.reduce((sum, value) => sum + value, 0) / scored.length) * 10) / 10;
+}
+
+/** Aggregates for one term, class, and stream. Uses the service role when present so a single-card viewer still sees the whole class. */
+export async function loadClassAggregateAverage(
+  supabase: SupabaseClient,
+  input: { termId: string; classCode: string | null; stream: string },
+): Promise<number | null> {
+  if (!input.termId || !input.classCode) return null;
+  const db = serviceClient() ?? supabase;
+  const query = await db
+    .from("report_cards")
+    .select("overall_aggregate")
+    .eq("term_id", input.termId)
+    .eq("class_code", input.classCode)
+    .eq("stream", input.stream || "");
+  if (query.error) {
+    if (/overall_aggregate|schema cache/i.test(query.error.message)) return null;
+    throw new Error(query.error.message);
+  }
+  return classAggregateAverage((query.data || []).map((row) => (row as { overall_aggregate?: unknown }).overall_aggregate));
 }
 
 export async function loadStreamReportCards(
@@ -346,6 +376,8 @@ export async function loadStreamReportCards(
     }),
   ]);
 
+  const streamClassAverage = classAggregateAverage(cards.map((card) => card.overall_aggregate));
+
   return selectedCards
     .map((card) => {
       const pupil = names.get(card.student_id);
@@ -375,6 +407,7 @@ export async function loadStreamReportCards(
         overall_score: num(card.overall_score),
         overall_aggregate: num(card.overall_aggregate),
         overall_grade: card.overall_grade ?? null,
+        class_aggregate_average: streamClassAverage,
         overall_position: num(card.overall_position),
         status: card.status,
         lines: (byCard.get(card.id) || []).sort((a, b) => a.subject_name.localeCompare(b.subject_name)),
@@ -517,6 +550,17 @@ export async function loadReportCardsByIds(
     teacherNameByKey.set(key, name);
     return name;
   }
+  const classAverageByKey = new Map<string, number | null>();
+  await Promise.all(
+    [...new Set(cards.map((card) => `${card.term_id}\0${card.class_code || ""}\0${card.stream || ""}`))].map(async (key) => {
+      const [termId, classCode, stream] = key.split("\0");
+      classAverageByKey.set(
+        key,
+        await loadClassAggregateAverage(supabase, { termId, classCode: classCode || null, stream: stream || "" }),
+      );
+    }),
+  );
+
   const mapped: StreamReportCard[] = [];
   for (const card of cards) {
       const pupil = names.get(card.student_id);
@@ -549,6 +593,7 @@ export async function loadReportCardsByIds(
         overall_score: num(card.overall_score),
         overall_aggregate: num(card.overall_aggregate),
         overall_grade: card.overall_grade ?? null,
+        class_aggregate_average: classAverageByKey.get(`${card.term_id}\0${card.class_code || ""}\0${card.stream || ""}`) ?? null,
         overall_position: num(card.overall_position),
         status: card.status,
         lines: (byCard.get(card.id) || []).sort((a, b) => a.subject_name.localeCompare(b.subject_name)),
@@ -937,9 +982,9 @@ export async function buildReportCardsPdf(
           ["Attendance", "✓"],
         ]
       : [
-          ["Average", formatScore(card.overall_score, false)],
           ["Aggregate", card.overall_aggregate != null ? String(card.overall_aggregate) : "-"],
-          ["Grade", card.overall_grade || "-"],
+          ["Division", card.overall_grade || "-"],
+          ["Class Average", formatMark(card.class_aggregate_average ?? null)],
         ];
     const statX = M + pupilWidth + 10;
     const statW = (contentW - pupilWidth - 10) / stats.length;

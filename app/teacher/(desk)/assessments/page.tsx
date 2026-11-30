@@ -353,7 +353,7 @@ export default async function TeacherAssessmentsPage() {
           </section>
 
           <AssessmentsBoard papers={papers} />
-          {papers.length ? <UploadMarks papers={papers} office={false} sheetPath="/teacher/assessments/sheet" /> : null}
+          {papers.length ? <UploadMarks papers={papers} office={false} termId={term.id} sheetPath="/teacher/assessments/sheet" /> : null}
         </div>
       )}
     </div>

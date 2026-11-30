@@ -319,10 +319,22 @@ export default async function AssessmentsPage({ searchParams }: { searchParams: 
               />
             ) : null}
           />
-          {papers.length ? (
+          {papers.length || groups.some((group) => group.section === "primary" && group.pupils.length > 0) ? (
             <UploadMarks
               papers={papers}
               office={office}
+              termId={term.id}
+              termClasses={groups
+                .filter((group) => group.section === "primary" && group.pupils.length > 0)
+                .map((group) => ({
+                  classCode: group.code,
+                  stream: group.stream,
+                  campus: group.campus,
+                  label: classLabel(group.code, group.stream, group.campus),
+                  order: group.order,
+                  roll: group.pupils.length,
+                  otherCount: otherCatalogue.filter((subject) => subjectFits(subject, group.code)).length,
+                }))}
               otherCatalogue={otherCatalogue.map((subject) => ({
                 id: subject.id,
                 name: subject.name,

@@ -2,7 +2,7 @@ import { type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { StudentFace } from "@/components/StudentFace";
 import { ReportQr } from "@/components/academics/ReportQr";
-import { classLabel, DEFAULT_GRADE_SCALE, formatShare, gradeBandSection, num, type ReportPart, type ReportSet, type ScaleBand } from "@/lib/academics";
+import { classLabel, DEFAULT_GRADE_SCALE, formatShare, gradeBandSection, roundReportMark, type ReportPart, type ReportSet, type ScaleBand } from "@/lib/academics";
 import {
   nurseryAgeLabel,
   nurseryDomainImagePath,
@@ -16,7 +16,6 @@ import { formatReportDate, formatReportMoney } from "@/lib/report-format";
 import {
   nurseryHeadSignatureSrc,
   PRINCIPAL_SIGNATURE_SRC,
-  primaryHeadSignatureSrc,
 } from "@/lib/teacher-signatures";
 import "./report-sheet.css";
 
@@ -79,6 +78,8 @@ export type SheetCard = {
   overall_score: number | null;
   overall_aggregate?: number | null;
   overall_grade?: string | null;
+  /** Mean aggregate for this term, class, and stream. */
+  class_aggregate_average?: number | null;
   overall_position: number | null;
   status: string;
   student_id?: string | null;
@@ -101,6 +102,18 @@ const ACTIVITY_SLOTS = [1, 2, 3, 4];
 
 function activityFor(card: SheetCard, slot: number): SheetActivity | undefined {
   return (card.activities || []).find((row) => row.slot === slot);
+}
+
+/** Mean of one assessment across the subjects that have a mark for it. */
+function assessmentAverage(lines: SheetLine[], key: string): number | null {
+  const scores: number[] = [];
+  for (const line of lines) {
+    const score = line.parts?.find((part) => part.key === key)?.score;
+    if (score == null || Number.isNaN(score)) continue;
+    scores.push(score);
+  }
+  if (!scores.length) return null;
+  return scores.reduce((sum, score) => sum + score, 0) / scores.length;
 }
 
 /** Size the subject column to its longest name and the set columns to their count. */
@@ -323,9 +336,7 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
   const section = nursery ? "nursery" : gradeBandSection(card.class_code);
   const lowerPrimary = section === "lower";
   const upperPrimary = section === "upper";
-  const headSignatureSrc = nursery
-    ? nurseryHeadSignatureSrc(card.campus)
-    : primaryHeadSignatureSrc(card.class_code, card.campus);
+  const headSignatureSrc = nursery ? nurseryHeadSignatureSrc(card.campus) : null;
   const sheetTitle = nursery ? nurseryReportTitle() : normaliseReportTitle(card.report_title);
   const sets = (card.sets ?? []).length > 1 ? card.sets ?? [] : [];
   const dsba = nursery && (card.skillLines?.length || 0) > 0;
@@ -480,7 +491,7 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
         {lowerPrimary || upperPrimary ? (
           <div className="acd-sheet-edge-watermarks" aria-hidden="true">
             {lowerPrimary ? <img className="is-left" src="/lower_primary_report/left.png" alt="" /> : null}
-            <img className="is-right" src={lowerPrimary ? "/lower_primary_report/right.png" : "/upper_primary_report/right.png"} alt="" />
+            {lowerPrimary ? <img className="is-right" src="/lower_primary_report/right.png" alt="" /> : null}
             <img className="is-bottom" src={lowerPrimary ? "/lower_primary_report/bottom.png" : "/upper_primary_report/bottom.png"} alt="" />
           </div>
         ) : null}
@@ -517,17 +528,17 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
               </>
             ) : (
               <>
-                <div className={`is-metric is-average ${figureTone(card.overall_grade, card.overall_score) || ""}`.trim()}>
-                  <dt>Average</dt>
-                  <dd>{formatScore(card.overall_score, false)}</dd>
-                </div>
                 <div className="is-metric is-aggregate">
                   <dt>Aggregate</dt>
                   <dd>{card.overall_aggregate != null ? String(card.overall_aggregate) : "-"}</dd>
                 </div>
                 <div className={`is-metric is-grade ${figureTone(card.overall_grade, card.overall_score) || ""}`.trim()}>
-                  <dt>Grade</dt>
+                  <dt>Division</dt>
                   <dd>{card.overall_grade || "-"}</dd>
+                </div>
+                <div className="is-metric is-average">
+                  <dt>Class Average</dt>
+                  <dd>{formatMark(card.class_aggregate_average ?? null)}</dd>
                 </div>
               </>
             )}
@@ -629,7 +640,18 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
               {scored && card.overall_score !== null ? (
                 <tfoot>
                   <tr>
-                    <th scope="row" colSpan={1 + sets.length}>{nursery ? "Overall" : "Average"}</th>
+                    {sets.length && !nursery ? (
+                      <>
+                        <th scope="row">Average</th>
+                        {sets.map((set) => (
+                          <td key={set.key} className="is-num is-set">
+                            {formatMark(assessmentAverage(card.lines, set.key))}
+                          </td>
+                        ))}
+                      </>
+                    ) : (
+                      <th scope="row" colSpan={1 + sets.length}>{nursery ? "Overall" : "Average"}</th>
+                    )}
                     <td className="is-num is-score">
                       {nursery ? formatScore(card.overall_score, true) : formatMark(card.overall_score)}
                     </td>
@@ -718,16 +740,6 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
                 <p className="acd-sheet-sign-hint">{card.class_teacher_name || "Signature"}</p>
               </div>
               <div>
-                <p className="acd-sheet-sign-label">Head of Section</p>
-                {headSignatureSrc ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img className="acd-sheet-sign-img" src={headSignatureSrc} alt="" />
-                ) : (
-                  <div className="acd-sheet-sign-line" aria-hidden="true" />
-                )}
-                <p className="acd-sheet-sign-hint">Signature</p>
-              </div>
-              <div>
                 <p className="acd-sheet-sign-label">Principal</p>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img className="acd-sheet-sign-img is-principal-signature" src={PRINCIPAL_SIGNATURE_SRC} alt="" />
@@ -803,14 +815,15 @@ export function reportPortraitFromBytes(bytes: Uint8Array | undefined, name: str
 export function formatScore(score: number | null, nursery: boolean) {
   if (score === null || Number.isNaN(score)) return "-";
   if (nursery) return score >= 75 ? "Exceeding" : score >= 50 ? "Secure" : score >= 25 ? "Developing" : "Beginning";
-  return `${num(score) ?? score}%`;
+  const value = roundReportMark(score);
+  return value == null ? "-" : `${value}%`;
 }
 
 /** Primary table marks without a % suffix. */
 export function formatMark(score: number | null) {
   if (score === null || Number.isNaN(score)) return "-";
-  const value = num(score);
-  return value == null ? String(score) : String(value);
+  const value = roundReportMark(score);
+  return value == null ? "-" : String(value);
 }
 
 export function ordinal(value: number) {
@@ -834,9 +847,10 @@ export function gradeTone(grade: string | null | undefined) {
 }
 
 function scoreTone(score: number | null) {
-  if (score === null) return "";
-  if (score >= 75) return "high";
-  if (score >= 50) return "mid";
+  const value = roundReportMark(score);
+  if (value === null) return "";
+  if (value >= 75) return "high";
+  if (value >= 50) return "mid";
   return "low";
 }
 

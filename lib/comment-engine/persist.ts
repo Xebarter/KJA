@@ -15,7 +15,7 @@ import { loadActiveClubsByStudent, parseClubsList } from "@/lib/report-clubs";
 import { subjectPercent } from "./bands";
 import { loadActiveCommentConfig } from "./config";
 import { generateCommentsForReport } from "./generate";
-import { applyGrokToGenerationResult, generateGrokCommentsBatch } from "./grok";
+import { generateGrokCommentsBatch, isGrokUnit, resolveReportRemarks, type GrokCommentPair, type GrokLearnerRequest } from "./grok";
 import { learnerFirstName } from "./names";
 import { promotionForLearner, type ClassSequenceRow } from "./promotion";
 import { skillsFromJson } from "./skills";
@@ -209,11 +209,53 @@ function finishReportInput(
   };
 }
 
+/** Template co-curricular text for a report, used to tell engine-written comments from hand-written ones. */
+export type TemplateTexts = { coco: string | null; slots: Map<number, string> };
+
+export function templateTextsOf(base: GenerationResult): TemplateTexts {
+  const slots = new Map<number, string>();
+  let coco: string | null = null;
+  for (const unit of base.units) {
+    if (unit.commentType !== "cocurricular" || !unit.text) continue;
+    if (unit.activitySlot) slots.set(unit.activitySlot, unit.text);
+    else coco = unit.text;
+  }
+  return { coco, slots };
+}
+
+/** Last AI text per `student_id|slot`. Null when supabase/0104 has not been run yet. */
+async function loadActivityAiMap(
+  supabase: SupabaseClient,
+  termId: string,
+  studentIds: string[],
+): Promise<Map<string, string> | null> {
+  const map = new Map<string, string>();
+  try {
+    for (let index = 0; index < studentIds.length; index += 100) {
+      const slice = studentIds.slice(index, index + 100);
+      const { data, error } = await supabase
+        .from("primary_activity_comments")
+        .select("student_id, slot, ai_comment")
+        .eq("term_id", termId)
+        .in("student_id", slice);
+      if (error) return null;
+      for (const row of data || []) {
+        const text = String(row.ai_comment || "").trim();
+        if (text) map.set(`${row.student_id}|${row.slot}`, text);
+      }
+    }
+  } catch {
+    return null;
+  }
+  return map;
+}
+
 export async function applyGeneration(
   supabase: SupabaseClient,
   reportId: string,
   actorId: string,
   result: GenerationResult,
+  templates?: TemplateTexts,
 ): Promise<{ ok: boolean; errors: string[] }> {
   const errors: string[] = [];
   const subjectComments = result.units.filter((unit) => unit.commentType === "subject_teacher" && unit.text);
@@ -227,8 +269,10 @@ export async function applyGeneration(
   const cardPatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (classUnit?.text) cardPatch.class_teacher_comment = classUnit.text;
   if (headUnit?.text) cardPatch.head_comment = headUnit.text;
-  if (cocoUnit?.text) cardPatch.cocurricular_comment = cocoUnit.text;
-  else if (cocoUnit?.status === "needs_review" || cocoUnit?.status === "failed") {
+  if (cocoUnit?.text) {
+    cardPatch.cocurricular_comment = cocoUnit.text;
+    if (isGrokUnit(cocoUnit)) cardPatch.ai_cocurricular_comment = cocoUnit.text;
+  } else if (cocoUnit?.status === "needs_review" || cocoUnit?.status === "failed") {
     // Leave existing text; surface error
     if (!cocoUnit.text) errors.push(...(cocoUnit.validation.errors.length ? cocoUnit.validation.errors : [cocoUnit.explanation]));
   }
@@ -236,9 +280,14 @@ export async function applyGeneration(
   if (headUnit?.text) cardPatch.ai_head_comment = headUnit.text;
 
   let { error: cardError } = await supabase.from("report_cards").update(cardPatch).eq("id", reportId).eq("status", "draft");
-  if (cardError && /ai_class_comment|ai_head_comment|42703/i.test(cardError.message)) {
+  if (cardError && /ai_cocurricular_comment/i.test(cardError.message)) {
+    // supabase/0104 not run yet: save without the co-curricular engine-text column.
+    delete cardPatch.ai_cocurricular_comment;
+    ({ error: cardError } = await supabase.from("report_cards").update(cardPatch).eq("id", reportId).eq("status", "draft"));
+  }
+  if (cardError && /ai_class_comment|ai_head_comment|ai_cocurricular_comment|42703/i.test(cardError.message)) {
     // supabase/0098 not run yet: save the remarks without the engine-text columns.
-    const { ai_class_comment: _aiClass, ai_head_comment: _aiHead, ...legacyPatch } = cardPatch;
+    const { ai_class_comment: _aiClass, ai_head_comment: _aiHead, ai_cocurricular_comment: _aiCoco, ...legacyPatch } = cardPatch;
     ({ error: cardError } = await supabase.from("report_cards").update(legacyPatch).eq("id", reportId).eq("status", "draft"));
   }
   if (cardError) throw new Error(cardError.message);
@@ -306,21 +355,30 @@ export async function applyGeneration(
       throw new Error(activityError.message);
     }
     const bySlot = new Map((rows || []).map((row) => [Number(row.slot), row]));
+    const aiMap = section === "primary" && cardMeta
+      ? await loadActivityAiMap(supabase, String(cardMeta.term_id), [String(cardMeta.student_id)])
+      : null;
     const updates = activityComments
       .filter((unit) => unit.activitySlot && bySlot.has(unit.activitySlot))
       .map((unit) => {
-        const kept = cardMeta ? storedActivities.get(`${cardMeta.student_id}|${unit.activitySlot}`) || "" : "";
+        const key = cardMeta ? `${cardMeta.student_id}|${unit.activitySlot}` : "";
+        const stored = cardMeta ? storedActivities.get(key) || "" : "";
+        // AI text replaces blank and engine-written comments; hand-written ones are kept.
+        const aiText = isGrokUnit(unit);
+        const replace = !stored
+          || (aiText && engineOwnsRemark(stored, aiMap?.get(key) ?? null, templates?.slots.get(unit.activitySlot!) ?? null));
         return {
           ...bySlot.get(unit.activitySlot!),
           report_card_id: reportId,
           slot: unit.activitySlot,
-          comment: kept || unit.text,
-          kept: Boolean(kept),
+          comment: replace ? unit.text : stored,
+          kept: !replace,
+          aiText,
         };
       });
     if (updates.length) {
       const { error: saveError } = await supabase.from("report_card_activities").upsert(
-        updates.map(({ kept: _kept, ...row }) => row),
+        updates.map(({ kept: _kept, aiText: _aiText, ...row }) => row),
         { onConflict: "report_card_id,slot" },
       );
       if (saveError) {
@@ -345,6 +403,7 @@ export async function applyGeneration(
               stream: streamOf(cardMeta.stream),
               comment: String(row.comment || ""),
               updated_by: actorId,
+              ...(aiMap ? { ai_comment: row.aiText ? String(row.comment || "") : null } : {}),
             })),
           );
         } catch (storeError) {
@@ -384,9 +443,9 @@ export async function generateAndSaveReportComments(
 
   const input = await loadReportInput(supabase, reportId);
   const base = generateCommentsForReport(input, config);
-  const grokMap = await generateGrokCommentsBatch([{ input, profile: base.profile }]);
-  const result = applyGrokToGenerationResult(base, grokMap.get(reportId));
-  const apply = await applyGeneration(supabase, reportId, actorId, result);
+  const grok = await generateGrokCommentsBatch([{ input, profile: base.profile }]);
+  const result = resolveReportRemarks(base, grok.comments.get(input.reportId), grok.offline);
+  const apply = await applyGeneration(supabase, reportId, actorId, result, templateTextsOf(base));
   return { result, apply };
 }
 
@@ -409,7 +468,7 @@ export type ClassCommentSummary = {
   skipped: number;
   /** Cards whose Class Teacher and/or Principal comment came from Grok. */
   ai: number;
-  /** Cards that fell back to template text because Grok was unavailable or returned nothing. */
+  /** Cards that received template Class Teacher or Principal text because Grok was offline. */
   fallback: number;
   errors: { reportId: string; messages: string[] }[];
 };
@@ -517,6 +576,15 @@ export async function generateClassReportComments(
   const primaryActivityStore = primaryClass
     ? await primaryActivityCommentMapForTerm(supabase, input.termId, studentIds).catch(() => new Map<string, string>())
     : new Map<string, string>();
+  // Last AI co-curricular text (supabase/0104). Null when the columns do not exist yet.
+  const cocoAiRows = await fetchIn<{ id: unknown; ai_cocurricular_comment?: string | null }>(
+    reportIds,
+    (slice) => supabase.from("report_cards").select("id, ai_cocurricular_comment").in("id", slice),
+  ).catch(() => null);
+  const cocoAiReady = cocoAiRows !== null;
+  const cocoAiByCard = new Map((cocoAiRows || []).map((row) => [String(row.id), row.ai_cocurricular_comment ?? null]));
+  const activityAiMap = primaryClass ? await loadActivityAiMap(supabase, input.termId, studentIds) : null;
+  const activityAiReady = activityAiMap !== null;
 
   const now = new Date().toISOString();
   const writtenIds: string[] = [];
@@ -542,6 +610,7 @@ export async function generateClassReportComments(
     class_code: string | null;
     stream: string;
     comment: string | null;
+    ai_comment?: string | null;
   }[] = [];
   const provenance: Record<string, unknown>[] = [];
   const audits: Record<string, unknown>[] = [];
@@ -563,6 +632,7 @@ export async function generateClassReportComments(
     ownsHead: boolean;
     keepDetail: boolean;
     onlyMissingActivities: boolean;
+    templates: TemplateTexts;
   };
   const pending: PendingCard[] = [];
 
@@ -639,30 +709,54 @@ export async function generateClassReportComments(
       skipped += 1;
       continue;
     }
-    pending.push({ card, reportId, cardLines, storeText, reportInput, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities });
+    pending.push({ card, reportId, cardLines, storeText, reportInput, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities, templates: templateTextsOf(base) });
   }
 
-  const grokPending = pending.filter((item) => !item.onlyMissingActivities);
-  const grokMap = grokPending.length
-    ? await generateGrokCommentsBatch(grokPending.map((item) => ({ input: item.reportInput, profile: item.base.profile })))
-    : new Map();
+  // Cards that only need blank activity rows filled still go to Grok, but only for the co-curricular comments.
+  const grokRequests: GrokLearnerRequest[] = pending.map((item) => ({
+    input: item.reportInput,
+    profile: item.base.profile,
+    scope: item.onlyMissingActivities ? "activities" : "full",
+  }));
+  const grokRun = grokRequests.length
+    ? await generateGrokCommentsBatch(grokRequests)
+    : { comments: new Map<string, GrokCommentPair>(), offline: false };
+  const grokOffline = grokRun.offline;
   let aiCount = 0;
   let fallbackCount = 0;
 
-  for (const { card, reportId, cardLines, storeText, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities } of pending) {
-    const grokPair = grokMap.get(reportId);
-    if (!onlyMissingActivities) {
-      if (grokPair?.classTeacher || grokPair?.principal) aiCount += 1;
-      else fallbackCount += 1;
-    }
-    const result = applyGrokToGenerationResult(base, grokPair);
+  for (const { card, reportId, cardLines, storeText, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities, templates } of pending) {
+    const grokPair = grokRun.comments.get(reportId);
+    const result = resolveReportRemarks(base, grokPair, grokOffline);
     const messages: string[] = [];
     const classUnit = result.units.find((unit) => unit.commentType === "class_teacher");
     const headUnit = result.units.find((unit) => unit.commentType === "headteacher");
     const cocoUnit = result.units.find((unit) => unit.commentType === "cocurricular" && !unit.activitySlot);
-    if (!onlyMissingActivities && !nurseryClass && cocoUnit && !cocoUnit.text && (cocoUnit.status === "needs_review" || cocoUnit.status === "failed")) {
+    // AI co-curricular text replaces blank and engine-written comments; hand-written ones are kept.
+    const cocoAi = isGrokUnit(cocoUnit) && Boolean(cocoUnit?.text);
+    const cocoOwned = engineOwnsRemark(card.cocurricular_comment, cocoAiByCard.get(reportId) ?? null, templates.coco);
+    const cocoWritable = !nurseryClass && (!keepDetail || (cocoAi && cocoOwned));
+    if (
+      !onlyMissingActivities && !nurseryClass && cocoUnit && !cocoUnit.text
+      && (cocoUnit.status === "needs_review" || cocoUnit.status === "failed")
+      && (!keepDetail || !card.cocurricular_comment?.trim() || cocoOwned)
+    ) {
       messages.push(...(cocoUnit.validation.errors.length ? cocoUnit.validation.errors : [cocoUnit.explanation]));
     }
+    if (!onlyMissingActivities) {
+      const wroteClassAi = Boolean(grokPair?.classTeacher && !storeText && (!rewriteAi || ownsClass));
+      const wroteHeadAi = Boolean(grokPair?.principal && (!rewriteAi || ownsHead));
+      const wroteCocoAi = cocoAi && cocoWritable;
+      const wroteClassTemplate = grokOffline && !grokPair?.classTeacher && Boolean(classUnit?.text) && !storeText && (!rewriteAi || (ownsClass && !card.class_teacher_comment?.trim()));
+      const wroteHeadTemplate = grokOffline && !grokPair?.principal && Boolean(headUnit?.text) && (!rewriteAi || (ownsHead && !card.head_comment?.trim()));
+      if (wroteClassAi || wroteHeadAi || wroteCocoAi) aiCount += 1;
+      else if (wroteClassTemplate || wroteHeadTemplate) fallbackCount += 1;
+    }
+    const keptByHand = (commentType: "class_teacher" | "headteacher") => {
+      if (grokOffline) return false;
+      if (commentType === "class_teacher") return Boolean(storeText) || (rewriteAi && !ownsClass);
+      return Boolean(rewriteAi && !ownsHead);
+    };
     writtenIds.push(reportId);
     if (!onlyMissingActivities) {
       // Uploaded/manual comments stored in primary_class_comments / nursery_class_comments always override AI.
@@ -673,10 +767,10 @@ export async function generateClassReportComments(
       let engineClass = previousAi?.ai_class_comment ?? null;
       let engineHead = previousAi?.ai_head_comment ?? null;
       if (rewriteAi) {
-        // Take fresh AI/engine text only where the remark is engine-owned. If Grok gave nothing for this card,
-        // keep existing text and only let the template fill a blank remark.
-        const classFromEngine = ownsClass && Boolean(classUnit?.text) && (Boolean(grokPair?.classTeacher) || !card.class_teacher_comment?.trim());
-        const headFromEngine = ownsHead && Boolean(headUnit?.text) && (Boolean(grokPair?.principal) || !card.head_comment?.trim());
+        // Take fresh text only where the remark is engine-owned. While Grok is online that text is the AI
+        // remark. A blank remark is filled from the template bank only when Grok is offline.
+        const classFromEngine = ownsClass && Boolean(classUnit?.text) && (Boolean(grokPair?.classTeacher) || (grokOffline && !card.class_teacher_comment?.trim()));
+        const headFromEngine = ownsHead && Boolean(headUnit?.text) && (Boolean(grokPair?.principal) || (grokOffline && !card.head_comment?.trim()));
         nextClassComment = storeText || (classFromEngine ? classUnit?.text ?? null : card.class_teacher_comment);
         nextHeadComment = headFromEngine ? headUnit?.text ?? null : card.head_comment;
         if (!storeText && classFromEngine) engineClass = classUnit?.text ?? null;
@@ -684,20 +778,24 @@ export async function generateClassReportComments(
       } else {
         nextClassComment = storeText || classUnit?.text || card.class_teacher_comment;
         nextHeadComment = headUnit?.text || card.head_comment;
-        engineClass = storeText ? engineClass : classUnit?.text ?? null;
-        engineHead = headUnit?.text ?? null;
+        if (!storeText && classUnit?.text) engineClass = classUnit.text;
+        if (headUnit?.text) engineHead = headUnit.text;
       }
       // Update by id — do not upsert on (student_id, term_id); campus is NOT NULL and must not be dropped.
       const cardWrite: Record<string, unknown> = {
         id: reportId,
         class_teacher_comment: nextClassComment,
         head_comment: nextHeadComment,
-        cocurricular_comment: keepDetail || nurseryClass ? card.cocurricular_comment : cocoUnit?.text || card.cocurricular_comment,
+        cocurricular_comment: cocoWritable ? cocoUnit?.text || card.cocurricular_comment : card.cocurricular_comment,
         updated_at: now,
       };
       if (aiColumnsReady) {
         cardWrite.ai_class_comment = engineClass;
         cardWrite.ai_head_comment = engineHead;
+      }
+      if (cocoAiReady) {
+        // Remember the AI text so the next run knows the remark is still engine-written.
+        cardWrite.ai_cocurricular_comment = cocoAi && cocoWritable ? cocoUnit?.text ?? null : (cocoAiByCard.get(reportId) ?? null);
       }
       cardWrites.push(cardWrite);
     }
@@ -710,7 +808,13 @@ export async function generateClassReportComments(
         if (unit.commentType === "cocurricular" && unit.activitySlot) {
           const existingRow = knownActivities.get(unit.activitySlot);
           const existingComment = String((existingRow && "comment" in existingRow ? existingRow.comment : null) || "").trim();
-          if (existingComment) continue;
+          const slotKey = `${card.student_id}|${unit.activitySlot}`;
+          const current = existingComment || primaryActivityStore.get(slotKey) || "";
+          // Blank or engine-written activity comments are refreshed with AI text; hand-written ones stay.
+          const refresh = current
+            && isGrokUnit(unit)
+            && engineOwnsRemark(current, activityAiMap?.get(slotKey) ?? null, templates.slots.get(unit.activitySlot) ?? null);
+          if (current && !refresh) continue;
         } else {
           continue;
         }
@@ -739,7 +843,13 @@ export async function generateClassReportComments(
         const row = knownActivities.get(unit.activitySlot);
         const existingComment = String((row && "comment" in row ? row.comment : null) || "").trim();
         if (onlyMissingActivities && existingComment) continue;
-        const kept = primaryActivityStore.get(`${card.student_id}|${unit.activitySlot}`) || "";
+        const slotKey = `${card.student_id}|${unit.activitySlot}`;
+        const stored = primaryActivityStore.get(slotKey) || "";
+        const aiText = isGrokUnit(unit);
+        // A stored comment is kept unless it is blank or still the engine's own text and AI has a fresh one.
+        const replaceStored = !stored
+          || (aiText && engineOwnsRemark(stored, activityAiMap?.get(slotKey) ?? null, templates.slots.get(unit.activitySlot) ?? null));
+        const kept = replaceStored ? "" : stored;
         activityWrites.push({
           report_card_id: reportId,
           slot: unit.activitySlot,
@@ -761,8 +871,17 @@ export async function generateClassReportComments(
             class_code: card.class_code,
             stream: streamOf(card.stream),
             comment: unit.text,
+            ...(activityAiReady ? { ai_comment: aiText ? unit.text : null } : {}),
           });
         }
+      }
+      if (
+        (unit.commentType === "class_teacher" || unit.commentType === "headteacher")
+        && unit.status === "failed"
+        && !unit.text
+        && keptByHand(unit.commentType)
+      ) {
+        continue;
       }
       if (!shouldRecordProvenance(unit)) {
         if (unit.status === "failed") messages.push(`${unit.commentType}: ${unit.explanation}`);

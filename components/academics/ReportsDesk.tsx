@@ -20,6 +20,7 @@ import { ACADEMICS_BASE, classLabel, streamQuery, type ClassGroup } from "@/lib/
 import { reportSittingKey, type ReportSitting } from "@/lib/academics-reports";
 import type { RollPupil } from "@/lib/academics-roll";
 import { OFFICE_BASE } from "@/lib/office-nav";
+import type { ReportGenerationDefault } from "@/lib/report-generation-defaults";
 import { TEACHER_BASE } from "@/lib/teacher";
 
 export type ReportCardRow = {
@@ -102,6 +103,7 @@ export function ReportsDesk({
   groups,
   cards,
   sittingsByClass,
+  defaultsByCampus = {},
   campusOptions = [],
   selectedCampus = null,
   basePath = `${ACADEMICS_BASE}/reports`,
@@ -112,6 +114,7 @@ export function ReportsDesk({
   groups: ClassGroup<RollPupil>[];
   cards: ReportCardRow[];
   sittingsByClass: Record<string, ReportSitting[]>;
+  defaultsByCampus?: Record<string, ReportGenerationDefault>;
   campusOptions?: readonly string[];
   selectedCampus?: string | null;
   basePath?: string;
@@ -124,8 +127,22 @@ export function ReportsDesk({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
   const [batchOpen, setBatchOpen] = useState(false);
+  const [defaults, setDefaults] = useState<Record<string, ReportGenerationDefault>>(defaultsByCampus);
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
+
+  useEffect(() => {
+    setDefaults(defaultsByCampus);
+  }, [defaultsByCampus]);
+
+  const handleDefaultChange = useCallback((campus: string, next: ReportGenerationDefault | null) => {
+    setDefaults((current) => {
+      const updated = { ...current };
+      if (next) updated[campus] = next;
+      else delete updated[campus];
+      return updated;
+    });
+  }, []);
 
   useEffect(() => {
     setCheckedKeys(new Set());
@@ -490,6 +507,9 @@ export function ReportsDesk({
                 drafts={drafts}
                 cards={selectedCards.length}
                 sittings={sittings}
+                savedDefault={defaults[selected.campus] ?? null}
+                canSaveDefault={mode === "office"}
+                onDefaultChange={handleDefaultChange}
                 reportTitle={selectedCards.find((card) => card.report_title)?.report_title}
                 {...(admissionsMode
                   ? {
@@ -550,6 +570,8 @@ export function ReportsDesk({
           campus={selectedCampus}
           groups={checkedGroups}
           sittingsByClass={sittingsByClass}
+          savedDefault={defaults[selectedCampus] ?? null}
+          onDefaultChange={handleDefaultChange}
           defaultTitle={defaultBatchTitle}
         />
       ) : null}

@@ -546,7 +546,36 @@ export function DevelopmentalMarksheetDesk({
                 {search.trim() ? "No pupil matches that search." : "Every pupil in this view has values entered."}
               </p>
             ) : null}
-            <p className="msh-dsba-hint">Tap a pupil to enter progress codes by domain.</p>
+            <p className="msh-dsba-hint">The grid shows the codes already saved. Tap a pupil to change them.</p>
+            <div className="msh-dsba-class-grid">
+              <table className="msh-table">
+                <caption>Progress codes</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Pupil</th>
+                    {flatSkills.map((skill) => (
+                      <th key={skill.id} scope="col" title={skill.description}>
+                        {shortSkill(skill.description, 18)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleLines.map(({ pupil }) => (
+                    <tr key={pupil.id}>
+                      <th scope="row">
+                        <button type="button" className="msh-dsba-grid-name" onClick={() => openPupil(pupil.id)}>
+                          {pupil.name}
+                        </button>
+                      </th>
+                      {flatSkills.map((skill) => (
+                        <td key={skill.id}>{displayValue(skill, entries[cellKey(pupil.id, skill.id)] || "")}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : activeRow ? (
           <div className="msh-dsba-sheet" ref={pupilSheetRef}>

@@ -64,6 +64,8 @@ export type MarksheetMark = {
   score: number | null;
   missed: boolean;
   bandId: string;
+  /** Acquired co-curricular skill labels uploaded with this mark. */
+  skills?: string[];
 };
 
 export type MarksheetPupil = {
@@ -102,6 +104,11 @@ export type MarksheetHeading = {
 type Entry = { score: string; bandId: string; missed: boolean };
 
 const nf = (value: number) => value.toLocaleString("en-GB");
+
+function SkillCodes({ labels }: { labels?: string[] }) {
+  if (!labels?.length) return null;
+  return <span className="msh-skill-codes">{labels.join(", ")}</span>;
+}
 
 function cellKey(pupilId: string, subjectId: string) {
   return `${pupilId}|${subjectId}`;
@@ -173,7 +180,7 @@ export function MarksheetDesk({
   office,
   nursery,
   streamCount,
-  closeHref = `${ACADEMICS_BASE}/assessments`,
+  closeHref = `${ACADEMICS_BASE}/assessments/marksheet`,
   sheetHrefBase,
   exportHrefBase,
   saveAction = saveMarksheet,
@@ -283,6 +290,7 @@ export function MarksheetDesk({
           blank: false,
           tone: "blank" as MarksheetTone,
           text: "-",
+          skills: [] as string[],
         };
       }
       const entry = entries[cellKey(pupil.id, subject.id)] || { score: "", bandId: "", missed: false };
@@ -295,6 +303,7 @@ export function MarksheetDesk({
         blank,
         tone: markTone(percent, parsed.missed, blank) as MarksheetTone,
         text: markLabel(parsed.score, parsed.missed, parsed.bandId, nursery, bands),
+        skills: pupil.marks[index]?.skills || [],
       };
     });
     const markRows = marks.map((mark, index) => {
@@ -813,6 +822,7 @@ export function MarksheetDesk({
                       return (
                         <td key={subject.id} className={`msh-mark is-${mark.tone}${lockedLook}${groupClass}`}>
                           {mark.text || "-"}
+                          <SkillCodes labels={mark.skills} />
                         </td>
                       );
                     }
@@ -879,6 +889,7 @@ export function MarksheetDesk({
                             onFocus={(event) => event.currentTarget.select()}
                           />
                         )}
+                        <SkillCodes labels={mark.skills} />
                       </td>
                     );
                   })}

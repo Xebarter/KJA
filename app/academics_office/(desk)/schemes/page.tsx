@@ -55,7 +55,7 @@ export default async function SchemesPage() {
     supabase.from("teaching_staff").select("*").eq("active", true).order("full_name"),
     loadRoll(supabase, user.id, undefined, office ? campuses : undefined),
     term
-      ? supabase.from("subject_teachers").select("class_code, stream, subject_id, staff_id").eq("term_id", term.id)
+      ? supabase.from("subject_teachers").select("class_code, stream, subject_id, staff_id").eq("term_id", term.id).not("staff_id", "is", null)
       : Promise.resolve({ data: [], error: null }),
   ]);
 

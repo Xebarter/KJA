@@ -240,6 +240,9 @@ export function MarksheetSittingPicker({
   basePath,
   sittings,
   classesHref,
+  cocurricularHref,
+  cocurricularCount = 0,
+  disciplineHref,
   kicker = "My class",
   kickerIcon = "fa-table-cells",
 }: {
@@ -251,6 +254,11 @@ export function MarksheetSittingPicker({
   basePath: string;
   sittings: MarksheetSittingChoice[];
   classesHref?: string;
+  /** Once-per-term co-curricular marks, skills and comments. Omitted on the teacher desk. */
+  cocurricularHref?: string;
+  cocurricularCount?: number;
+  /** Once-per-term behavior and clubs. Omitted on the teacher desk. */
+  disciplineHref?: string;
   kicker?: string;
   kickerIcon?: string;
 }) {
@@ -322,6 +330,37 @@ export function MarksheetSittingPicker({
           </>
         )}
       </section>
+
+      {cocurricularHref ? (
+        <section className="tch-msh-panel" aria-label="Co-curricular subjects">
+          <div className="tch-msh-panel-head">
+            <div>
+              <h2>Co-curricular subjects</h2>
+              <p>
+                Marks, skills and comments saved once for the whole term
+                {cocurricularCount ? ` (${nf(cocurricularCount)} ${cocurricularCount === 1 ? "subject" : "subjects"})` : ""}. They are not listed on each academic marksheet.
+              </p>
+            </div>
+            <Link className="tch-hero-btn is-primary" href={cocurricularHref}>
+              <i className="fa-solid fa-palette" aria-hidden="true" /> Open
+            </Link>
+          </div>
+        </section>
+      ) : null}
+
+      {disciplineHref ? (
+        <section className="tch-msh-panel" aria-label="Discipline and clubs">
+          <div className="tch-msh-panel-head">
+            <div>
+              <h2>Discipline and clubs</h2>
+              <p>Saved once for the whole term. They are not listed on each assessment marksheet.</p>
+            </div>
+            <Link className="tch-hero-btn is-primary" href={disciplineHref}>
+              <i className="fa-solid fa-user-check" aria-hidden="true" /> Open
+            </Link>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

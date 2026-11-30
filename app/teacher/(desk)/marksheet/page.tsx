@@ -406,7 +406,10 @@ export default async function TeacherMarksheetPage({
   }
 
   const allPapers = ((papersQuery.data || []) as PaperRow[]).filter(
-    (paper) => operationalCampus(paper.campus) === current.campus && streamOf(paper.stream) === current.stream,
+    (paper) =>
+      operationalCampus(paper.campus) === current.campus &&
+      streamOf(paper.stream) === current.stream &&
+      sittingPaper(paper).kind !== "cocurricular",
   );
 
   const sittingsMap = new Map<string, SittingChoice>();

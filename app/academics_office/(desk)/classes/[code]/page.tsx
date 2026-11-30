@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { saveClassTeacher, saveSubjectTeacher } from "@/app/academics_office/(desk)/actions";
+import { saveClassTeacher, saveClassTeacherProfile, saveSubjectTeacher } from "@/app/academics_office/(desk)/actions";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ClassRoster } from "@/components/academics/ClassRoster";
 import { DeskForm } from "@/components/academics/Form";
@@ -23,6 +23,7 @@ import { openAcademics } from "@/lib/academics-access";
 import { loadRoll } from "@/lib/academics-roll";
 import { CAMPUS_OPTIONS, operationalCampus } from "@/lib/campuses";
 import { isClassCode } from "@/lib/students";
+import { teacherSignatureUrl } from "@/lib/teacher-signatures";
 
 export const metadata = { title: "Class" };
 
@@ -74,22 +75,31 @@ export default async function ClassPage({
   let classTeacher = "";
   let assistantTeacher = "";
   const subjectTeachers = new Map<string, string>();
+  const subjectMarks = new Map<string, string>();
   if (term && chosen !== null) {
+    const subjectScope = () =>
+      supabase.from("subject_teachers").select("*").eq("term_id", term.id).eq("campus", campus).eq("class_code", code).eq("stream", chosen);
     const [classRows, subjectRows] = await Promise.all([
       supabase.from("class_teachers").select("staff_id, role").eq("term_id", term.id).eq("campus", campus).eq("class_code", code).eq("stream", chosen),
-      supabase.from("subject_teachers").select("subject_id, staff_id").eq("term_id", term.id).eq("campus", campus).eq("class_code", code).eq("stream", chosen),
+      subjectScope(),
     ]);
     for (const row of classRows.data || []) {
       if ((row.role || "lead") === "assistant") assistantTeacher = String(row.staff_id || "");
       else classTeacher = String(row.staff_id || "");
     }
-    for (const row of subjectRows.data || []) subjectTeachers.set(row.subject_id as string, row.staff_id as string);
+    for (const row of subjectRows.data || []) {
+      const holder = typeof row.staff_id === "string" ? row.staff_id : "";
+      const mark = typeof row.initials === "string" ? row.initials.trim() : "";
+      if (holder) subjectTeachers.set(String(row.subject_id), holder);
+      if (mark) subjectMarks.set(String(row.subject_id), mark);
+    }
   }
   const visible = chosen === null ? [] : atCampus.filter((pupil) => (pupil.stream || "") === chosen);
   const boys = visible.filter((pupil) => pupil.sex === "M").length;
   const girls = visible.filter((pupil) => pupil.sex === "F").length;
   const teacher = staff.find((member) => member.id === classTeacher) ?? null;
   const assistant = staff.find((member) => member.id === assistantTeacher) ?? null;
+  const teacherSignature = teacher?.signature_path ? teacherSignatureUrl(teacher.id, teacher.signature_path) : null;
   const assigned = subjects.filter((subject) => subjectTeachers.has(subject.id)).length;
   const label = chosen === null ? classLabel(code, null, campus) : classLabel(code, chosen, campus);
   const campusQs = `campus=${campusQuery(campus)}`;
@@ -224,29 +234,79 @@ export default async function ClassPage({
                 </header>
                 {term && office ? (
                   <div className="acr-teachers">
-                    <DeskForm action={saveClassTeacher} className="acr-lead-row" quiet status="Saving">
+                    <DeskForm
+                      key={`${teacher?.id ?? "none"}:${teacher?.full_name ?? ""}:${teacher?.signature_path ?? ""}`}
+                      action={saveClassTeacherProfile}
+                      className="acr-profile"
+                      quiet
+                      status="Saving"
+                    >
                       <input type="hidden" name="term_id" value={term.id} />
                       <input type="hidden" name="class_code" value={code} />
                       <input type="hidden" name="stream" value={chosen} />
                       <input type="hidden" name="campus" value={campus} />
-                      <input type="hidden" name="role" value="lead" />
                       <div className={`acr-lead-who is-compact${teacher ? " is-set" : " is-open"}`}>
                         <em aria-hidden="true">{teacher ? initials(teacher.full_name) : <i className="fa-solid fa-user" />}</em>
                         <span>
                           <strong>Class teacher</strong>
-                          <small>{teacher?.full_name || "Needed"}</small>
+                          <small>{teacher ? "Edit the name or signature" : "Type a name to assign"}</small>
                         </span>
                       </div>
-                      <select name="staff_id" defaultValue={classTeacher} aria-label="Class teacher">
-                        <option value="">{teacher ? "Clear class teacher" : "Choose class teacher"}</option>
-                        {staff.map((member) => (
-                          <option key={member.id} value={member.id}>
-                            {member.id === classTeacher ? `${member.full_name} · current` : teacher && member.id !== classTeacher ? `Replace with ${member.full_name}` : member.full_name}
-                          </option>
-                        ))}
-                      </select>
+                      <label className="acr-field acr-profile-name">
+                        <span>Name</span>
+                        <input
+                          type="text"
+                          name="full_name"
+                          defaultValue={teacher?.full_name || ""}
+                          placeholder="Class teacher's name"
+                          maxLength={120}
+                          autoComplete="off"
+                          required
+                        />
+                      </label>
+                      <div className="acr-profile-sign">
+                        <div className="acr-profile-sign-view">
+                          {teacherSignature ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={teacherSignature} alt={`${teacher?.full_name || "Class teacher"} signature`} />
+                          ) : (
+                            <small>No signature yet</small>
+                          )}
+                        </div>
+                        <div className="acr-profile-sign-edit">
+                          <label className="acr-file">
+                            <span>{teacherSignature ? "Replace signature" : "Upload signature"}</span>
+                            <input type="file" name="signature" accept="image/png,image/jpeg,image/webp" />
+                          </label>
+                          {teacherSignature ? (
+                            <label className="acr-check">
+                              <input type="checkbox" name="clear_signature" value="1" />
+                              <span>Remove signature on save</span>
+                            </label>
+                          ) : null}
+                        </div>
+                      </div>
                       <button className="acr-save" type="submit">Save</button>
                     </DeskForm>
+                    <details className="acr-existing">
+                      <summary>Choose an existing teacher instead</summary>
+                      <DeskForm action={saveClassTeacher} className="acr-lead-row" quiet status="Saving">
+                        <input type="hidden" name="term_id" value={term.id} />
+                        <input type="hidden" name="class_code" value={code} />
+                        <input type="hidden" name="stream" value={chosen} />
+                        <input type="hidden" name="campus" value={campus} />
+                        <input type="hidden" name="role" value="lead" />
+                        <select name="staff_id" defaultValue={classTeacher} aria-label="Class teacher">
+                          <option value="">{teacher ? "Clear class teacher" : "Choose class teacher"}</option>
+                          {staff.map((member) => (
+                            <option key={member.id} value={member.id}>
+                              {member.id === classTeacher ? `${member.full_name} · current` : teacher && member.id !== classTeacher ? `Replace with ${member.full_name}` : member.full_name}
+                            </option>
+                          ))}
+                        </select>
+                        <button className="acr-save" type="submit">Save</button>
+                      </DeskForm>
+                    </details>
                     <DeskForm action={saveClassTeacher} className="acr-lead-row" quiet status="Saving">
                       <input type="hidden" name="term_id" value={term.id} />
                       <input type="hidden" name="class_code" value={code} />
@@ -279,6 +339,10 @@ export default async function ClassPage({
                         <strong>Class teacher</strong>
                         <small>{teacher?.full_name || (term ? "Not assigned" : "Needs a current term")}</small>
                       </span>
+                      {teacherSignature ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img className="acr-readonly-sign" src={teacherSignature} alt={`${teacher?.full_name || "Class teacher"} signature`} />
+                      ) : null}
                     </div>
                     <div className={`acr-lead-who is-compact${assistant ? " is-set" : " is-open"}`}>
                       <em aria-hidden="true">{assistant ? initials(assistant.full_name) : <i className="fa-solid fa-user-plus" />}</em>
@@ -299,19 +363,22 @@ export default async function ClassPage({
                     {subjects.map((subject) => {
                       const staffId = subjectTeachers.get(subject.id) || "";
                       const holder = staff.find((member) => member.id === staffId);
+                      const mark = subjectMarks.get(subject.id) || "";
+                      const markHint = holder ? holder.initials || initials(holder.full_name) : "Initials";
+                      const who = holder?.full_name || (mark ? "Initials only" : "Open");
                       if (!office) {
                         return (
-                          <li key={subject.id} className={holder ? "is-set" : "is-open"}>
+                          <li key={subject.id} className={holder || mark ? "is-set" : "is-open"}>
                             <span className="acr-subject">
                               <strong>{subject.name}</strong>
-                              <small>{holder?.full_name || "Open"}</small>
+                              <small>{mark ? `${who} · ${mark}` : who}</small>
                             </span>
                           </li>
                         );
                       }
                       return (
-                        <li key={subject.id} className={holder ? "is-set" : "is-open"}>
-                          <DeskForm action={saveSubjectTeacher} className="acr-assign" quiet status="Saving">
+                        <li key={subject.id} className={holder || mark ? "is-set" : "is-open"}>
+                          <DeskForm key={`${subject.id}:${staffId}:${mark}`} action={saveSubjectTeacher} className="acr-assign" quiet status="Saving">
                             <input type="hidden" name="term_id" value={term.id} />
                             <input type="hidden" name="class_code" value={code} />
                             <input type="hidden" name="stream" value={chosen} />
@@ -319,8 +386,20 @@ export default async function ClassPage({
                             <input type="hidden" name="subject_id" value={subject.id} />
                             <span className="acr-subject">
                               <strong>{subject.name}</strong>
-                              <small>{holder?.full_name || "Open"}</small>
+                              <small>{who}</small>
                             </span>
+                            <input
+                              className="acr-initials"
+                              type="text"
+                              name="initials"
+                              defaultValue={mark}
+                              placeholder={markHint}
+                              maxLength={8}
+                              autoComplete="off"
+                              autoCapitalize="characters"
+                              aria-label={`${subject.name} teacher initials`}
+                              title="Initials printed on report cards"
+                            />
                             <select name="staff_id" defaultValue={staffId} aria-label={`${subject.name} teacher`}>
                               <option value="">{holder ? "Clear teacher" : "Choose teacher"}</option>
                               {staff.map((member) => (

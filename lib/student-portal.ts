@@ -306,7 +306,8 @@ export async function getStudentPortal() {
             .select("staff_id, subject_id")
             .eq("term_id", termId)
             .eq("class_code", student.class_code)
-            .eq("stream", student.stream || ""),
+            .eq("stream", student.stream || "")
+            .not("staff_id", "is", null),
         )
       : Promise.resolve([]),
     termId ? loadAcademicDateRows(supabase, termId) : Promise.resolve([]),

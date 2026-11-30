@@ -27,6 +27,7 @@ import {
 } from "@/lib/nursery-dsba-workbook";
 import { isUuid } from "@/lib/students";
 import { normalizeClubsList } from "@/lib/report-clubs";
+import { disciplineSchemaMissing, upsertTermDiscipline } from "@/lib/term-discipline";
 
 export type MarksPreview = {
   name: string;
@@ -401,11 +402,18 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
     if (result.error) return { error: "The markbooks in this workbook could not be checked." };
     papers.push(...((result.data || []) as PaperRow[]));
   }
-  if (!papers.length) return { error: "This workbook does not match any markbooks still on the list." };
+  const termOnlyBook =
+    !parsed.paperIds.length &&
+    isUuid(parsed.termId) &&
+    parsed.sheets.some((sheet) => sheet.subjects.includes("Behavior") || sheet.subjects.includes("Clubs"));
+  if (!papers.length && !termOnlyBook) {
+    return { error: "This workbook does not match any markbooks still on the list." };
+  }
   // Several assessments are fine when they are for one term (the multi-assessment class workbook).
-  if (new Set(papers.map((paper) => String(paper.term_id))).size !== 1) {
+  if (papers.length && new Set(papers.map((paper) => String(paper.term_id))).size !== 1) {
     return { error: "This workbook mixes more than one term. Download a fresh sheet." };
   }
+  const termId = papers[0]?.term_id || parsed.termId;
   const sittings = new Map<string, string>();
   for (const paper of papers) sittings.set(`${paper.term_id}|${paper.name}|${paper.kind}|${paper.held_on || ""}`, paper.name);
   const combined = sittings.size > 1;
@@ -413,7 +421,6 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
   let classTeacherKeys: Set<string> | null = null;
   if (!auth.office) {
     if (!auth.staffId) return { error: "This account is not a teacher sign-in." };
-    const termId = papers[0].term_id;
     const [subjectPosts, classPosts] = await Promise.all([
       auth.supabase
         .from("subject_teachers")
@@ -435,13 +442,17 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
       (classPosts.data || []).map((row) => `${row.class_code}|${streamOf(row.stream as string | null)}|${operationalCampus(row.campus as string | null)}`),
     );
     classTeacherKeys = allowedClasses;
-    const mine = papers.filter((paper) => {
-      const classKey = `${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}`;
-      return allowedClasses.has(classKey) || allowedSubjects.has(`${classKey}|${paper.subject_id}`);
-    });
-    if (!mine.length) return { error: "None of the markbooks in this workbook are assigned to your desk." };
-    if (mine.length !== papers.length) {
-      return { error: "This workbook includes subjects you do not teach. Download a sheet from your teacher desk instead." };
+    if (papers.length) {
+      const mine = papers.filter((paper) => {
+        const classKey = `${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}`;
+        return allowedClasses.has(classKey) || allowedSubjects.has(`${classKey}|${paper.subject_id}`);
+      });
+      if (!mine.length) return { error: "None of the markbooks in this workbook are assigned to your desk." };
+      if (mine.length !== papers.length) {
+        return { error: "This workbook includes subjects you do not teach. Download a sheet from your teacher desk instead." };
+      }
+    } else if (!allowedClasses.size) {
+      return { error: "Only the pupil’s class teacher or Academics office can save term discipline and clubs." };
     }
   }
 
@@ -456,8 +467,12 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
   const bands = ((bandsQuery.data || []) as Record<string, unknown>[]).map(mapBand).map((band) => ({ label: band.label, midpoint: bandMidpoint(band) }));
   const byPaper = new Map(papers.map((paper) => [paper.id, paper]));
   const byPupil = new Map(roll.map((pupil) => [pupil.id, pupil]));
-  const sample = papers[0];
-  const assessmentName = combined ? `${sittings.size} assessments` : sample.name;
+  const sample = papers[0] || null;
+  const assessmentName = !sample
+    ? parsed.name || "Discipline & Clubs"
+    : combined
+      ? `${sittings.size} assessments`
+      : sample.name;
   const warnings: string[] = [];
   const warned = new Set<string>();
   const issues = parsed.issues.map((issue) => ({
@@ -484,16 +499,19 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
   const seen = new Set<string>();
   const acquiredBy = new Map<string, string[]>();
   const taughtBySubject = new Map<string, string[]>();
+  const cocurricularSubjectIds = new Set<string>();
   {
     const subjectIds = [...new Set(papers.map((paper) => paper.subject_id))];
     for (let index = 0; index < subjectIds.length; index += 80) {
       const slice = subjectIds.slice(index, index + 80);
-      const result = await auth.supabase.from("subjects").select("id, default_skills").in("id", slice);
+      const result = await auth.supabase.from("subjects").select("id, kind, default_skills").in("id", slice);
       for (const subject of result.data || []) {
+        const id = String(subject.id);
+        if (isCocurricularSubject(String(subject.kind || ""))) cocurricularSubjectIds.add(id);
         const skills = Array.isArray(subject.default_skills)
           ? subject.default_skills.map((item) => typeof item === "string" ? item.trim() : "").filter(Boolean).slice(0, 8)
           : [];
-        taughtBySubject.set(String(subject.id), skills);
+        taughtBySubject.set(id, skills);
       }
     }
   }
@@ -651,7 +669,7 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
     const cards = await auth.supabase
       .from("report_cards")
       .select("student_id, status")
-      .eq("term_id", sample.term_id)
+      .eq("term_id", termId)
       .in("student_id", studentIds);
     if (cards.error) return { error: "The term report-card behavior records could not be checked." };
     const cardsByStudent = new Map((cards.data || []).map((card) => [String(card.student_id), String(card.status || "")]));
@@ -661,9 +679,7 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
       checked.add(entry.studentId);
       const status = cardsByStudent.get(entry.studentId);
       const where = [entry.sheet, entry.pupil].filter(Boolean).join(" · ");
-      if (!status) {
-        problem(where, "A report card has not been created for this pupil and term. Ask the Academics office to prepare the term reports first.");
-      } else if (!auth.office && status !== "draft" && status !== "approved") {
+      if (status && !auth.office && status !== "draft" && status !== "approved") {
         problem(where, "This pupil’s published report card cannot be changed from a workbook.");
       }
     }
@@ -705,7 +721,7 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
     const commentCards = await auth.supabase
       .from("report_cards")
       .select("student_id, status")
-      .eq("term_id", sample.term_id)
+      .eq("term_id", termId)
       .in("student_id", commentStudentIds);
     if (commentCards.error) return { error: "The term report cards could not be checked." };
     const statusByStudent = new Map((commentCards.data || []).map((card) => [String(card.student_id), String(card.status || "")]));
@@ -757,7 +773,7 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
       const clearing = /^(clear|remove)$/i.test(entry.raw.trim());
       commentSaves.push({
         student_id: entry.studentId,
-        term_id: sample.term_id,
+        term_id: termId,
         campus: pupil.campus,
         class_code: pupil.class_code,
         stream: pupil.stream,
@@ -775,9 +791,11 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
 
   const preview: MarksPreview = {
     name: assessmentName,
-    detail: combined
-      ? [...new Set(sittings.values())].join(", ")
-      : [kindLabel(sample.kind), shortDay(sample.held_on)].filter(Boolean).join(" · "),
+    detail: !sample
+      ? "Once for the whole term"
+      : combined
+        ? [...new Set(sittings.values())].join(", ")
+        : [kindLabel(sample.kind), shortDay(sample.held_on)].filter(Boolean).join(" · "),
     sheets: [...tally.values()],
     warnings,
     issues,
@@ -793,73 +811,189 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
     return { preview, error: warnings[0] || "The workbook has no marks, clubs, or comments to save. Enter a mark, behavior code, clubs, comment, ABS, or CLEAR, then upload it again." };
   }
 
-  let saved = 0;
-  for (let index = 0; index < rows.length; index += 200) {
-    const slice = rows.slice(index, index + 200);
-    let { error } = await auth.supabase.from("assessment_scores").upsert(slice, { onConflict: "assessment_id,student_id" });
-    if (error && /skills|42703/i.test(error.message)) {
-      const plain = slice.map(({ assessment_id, student_id, score, missed }) => ({ assessment_id, student_id, score, missed }));
-      ({ error } = await auth.supabase.from("assessment_scores").upsert(plain, { onConflict: "assessment_id,student_id" }));
-      if (!error) {
-        warnings.push("Marks saved. Run supabase/0027_cocurricular_subjects.sql to store acquired skills from the workbook.");
+  // Mirror co-curricular marks/skills from older single-assessment workbooks onto every open sitting
+  // of the same class + subject in this term so legacy uploads match the once-per-term model.
+  const writeRows = [...rows];
+  if (cocurricularSubjectIds.size && rows.length) {
+    const cocoRows = rows.filter((row) => {
+      const paper = byPaper.get(row.assessment_id);
+      return Boolean(paper && cocurricularSubjectIds.has(paper.subject_id));
+    });
+    if (cocoRows.length) {
+      const cocoClassCodes = [
+        ...new Set(
+          cocoRows
+            .map((row) => byPaper.get(row.assessment_id)?.class_code)
+            .filter((code): code is string => Boolean(code)),
+        ),
+      ];
+      const siblingQuery = await auth.supabase
+        .from("assessments")
+        .select("id, class_code, stream, campus, subject_id, status")
+        .eq("term_id", termId)
+        .in("class_code", cocoClassCodes)
+        .in("subject_id", [...cocurricularSubjectIds]);
+      if (!siblingQuery.error && siblingQuery.data) {
+        const siblingsByKey = new Map<string, string[]>();
+        for (const row of siblingQuery.data as { id: string; class_code: string; stream: string | null; campus?: string | null; subject_id: string; status: string | null }[]) {
+          if (markbookClosed(row.status)) continue;
+          const key = `${row.class_code}|${streamOf(row.stream)}|${operationalCampus(row.campus)}|${row.subject_id}`;
+          const list = siblingsByKey.get(key) || [];
+          list.push(String(row.id));
+          siblingsByKey.set(key, list);
+        }
+        const alreadyQueued = new Set(writeRows.map((row) => `${row.assessment_id}|${row.student_id}`));
+        for (const row of cocoRows) {
+          const paper = byPaper.get(row.assessment_id);
+          if (!paper) continue;
+          const key = `${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}|${paper.subject_id}`;
+          for (const siblingId of siblingsByKey.get(key) || []) {
+            const pair = `${siblingId}|${row.student_id}`;
+            if (alreadyQueued.has(pair)) continue;
+            alreadyQueued.add(pair);
+            writeRows.push({ ...row, assessment_id: siblingId });
+          }
+        }
       }
+    }
+  }
+
+  let saved = 0;
+  let skillsColumnMissing = false;
+  const hadSkills = writeRows.some((row) => row.skills?.length);
+  for (let index = 0; index < writeRows.length; index += 200) {
+    const slice = writeRows.slice(index, index + 200);
+    const plain = slice.map(({ assessment_id, student_id, score, missed }) => ({ assessment_id, student_id, score, missed }));
+    // supabase-js lists every key it sees in `columns`, even when the value is undefined and later dropped from the JSON.
+    // PostgREST then writes NULL into the missing `skills` and trips its NOT NULL. So rows that carry no skills
+    // go in their own request without the key, and only rows that do carry skills include it.
+    const withSkills = slice.filter((row) => row.skills !== undefined);
+    const withoutSkills = plain.filter((_, position) => slice[position].skills === undefined);
+    const save = async (useSkills: boolean) => {
+      for (const batch of useSkills ? [withoutSkills, withSkills] : [plain]) {
+        if (!batch.length) continue;
+        const result = await auth.supabase.from("assessment_scores").upsert(batch, { onConflict: "assessment_id,student_id" });
+        if (result.error) return result.error;
+      }
+      return null;
+    };
+    let error = await save(!skillsColumnMissing);
+    if (error && !skillsColumnMissing && /column .*skills|42703|schema cache/i.test(error.message)) {
+      skillsColumnMissing = true;
+      error = await save(false);
     }
     if (error) {
       return { error: saved ? "Some marks were saved, then the upload stopped. Check the markbooks and upload the file again." : error.message };
     }
     saved += slice.length;
   }
-  const behaviorByConduct = new Map<string, string[]>();
-  for (const entry of behaviorRows) {
-    const key = entry.conduct ?? "__clear__";
-    const ids = behaviorByConduct.get(key) || [];
-    ids.push(entry.studentId);
-    behaviorByConduct.set(key, ids);
+  if (skillsColumnMissing && hadSkills) {
+    warnings.push("Acquired skills were not stored. Run supabase/0027_cocurricular_subjects.sql in the Supabase SQL editor, then upload the workbook again.");
   }
   let savedBehavior = 0;
-  for (const [conduct, studentIds] of behaviorByConduct) {
-    const { data, error } = await auth.supabase
-      .from("report_cards")
-      .update({ conduct: conduct === "__clear__" ? null : conduct })
-      .eq("term_id", sample.term_id)
-      .in("student_id", studentIds)
-      .select("student_id");
-    if (error || (data || []).length !== studentIds.length) {
-      return {
-        error: saved || savedBehavior
-          ? "Some workbook values were saved, but not all term behavior ratings could be updated. Check the report cards and upload the file again."
-          : error?.message || "The term behavior ratings could not be saved. Check that the report cards are still editable.",
-      };
-    }
-    savedBehavior += studentIds.length;
-  }
-  const clubsByValue = new Map<string, string[]>();
-  for (const entry of clubRows) {
-    const key = entry.clubs ?? "__clear__";
-    const ids = clubsByValue.get(key) || [];
-    ids.push(entry.studentId);
-    clubsByValue.set(key, ids);
-  }
   let savedClubs = 0;
-  for (const [clubsValue, studentIds] of clubsByValue) {
-    const { data, error } = await auth.supabase
-      .from("report_cards")
-      .update({ clubs: clubsValue === "__clear__" ? null : clubsValue })
-      .eq("term_id", sample.term_id)
-      .in("student_id", studentIds)
-      .select("student_id");
-    if (error && /clubs|42703|schema cache/i.test(error.message)) {
-      warnings.push("Run supabase/0098_report_clubs_and_ai_comments.sql to store clubs from the workbook.");
-      break;
+  if (behaviorRows.length || clubRows.length) {
+    const byStudent = new Map<string, { conduct?: string | null; clubs?: string | null }>();
+    for (const entry of behaviorRows) {
+      const row = byStudent.get(entry.studentId) || {};
+      row.conduct = entry.conduct;
+      byStudent.set(entry.studentId, row);
     }
-    if (error || (data || []).length !== studentIds.length) {
-      return {
-        error: saved || savedBehavior || savedClubs
-          ? "Some workbook values were saved, but not all term clubs lists could be updated. Check the report cards and upload the file again."
-          : error?.message || "The term clubs lists could not be saved. Check that the report cards are still editable.",
-      };
+    for (const entry of clubRows) {
+      const row = byStudent.get(entry.studentId) || {};
+      row.clubs = entry.clubs;
+      byStudent.set(entry.studentId, row);
     }
-    savedClubs += studentIds.length;
+    const disciplineRows = [...byStudent.entries()].flatMap(([studentId, row]) => {
+      const pupil = byPupil.get(studentId);
+      if (!pupil) return [];
+      return [{
+        student_id: studentId,
+        term_id: termId,
+        campus: pupil.campus,
+        class_code: pupil.class_code,
+        stream: pupil.stream,
+        conduct: row.conduct,
+        clubs: row.clubs,
+        updated_by: auth.user.id,
+      }];
+    });
+    let stored = false;
+    try {
+      await upsertTermDiscipline(auth.supabase, disciplineRows);
+      stored = true;
+      savedBehavior = behaviorRows.length;
+      savedClubs = clubRows.length;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (disciplineSchemaMissing(message)) {
+        warnings.push("Run supabase/0100_primary_term_discipline.sql to keep behavior and clubs before report cards are prepared.");
+      } else {
+        return {
+          error: saved
+            ? "Some marks were saved, but the term behavior and clubs could not be stored. Upload the file again."
+            : message || "The term behavior and clubs could not be stored.",
+        };
+      }
+    }
+    const behaviorByConduct = new Map<string, string[]>();
+    for (const entry of behaviorRows) {
+      const key = entry.conduct ?? "__clear__";
+      const ids = behaviorByConduct.get(key) || [];
+      ids.push(entry.studentId);
+      behaviorByConduct.set(key, ids);
+    }
+    for (const [conduct, studentIds] of behaviorByConduct) {
+      const { data, error } = await auth.supabase
+        .from("report_cards")
+        .update({ conduct: conduct === "__clear__" ? null : conduct })
+        .eq("term_id", termId)
+        .in("student_id", studentIds)
+        .select("student_id");
+      if (error) {
+        if (!stored) {
+          return {
+            error: saved
+              ? "Some marks were saved, but the term behavior ratings could not be stored. Upload the file again."
+              : error.message,
+          };
+        }
+        warnings.push("Behavior was saved for the term. Report cards that already exist could not all be updated.");
+        break;
+      }
+      if (!stored) savedBehavior += (data || []).length;
+    }
+    const clubsByValue = new Map<string, string[]>();
+    for (const entry of clubRows) {
+      const key = entry.clubs ?? "__clear__";
+      const ids = clubsByValue.get(key) || [];
+      ids.push(entry.studentId);
+      clubsByValue.set(key, ids);
+    }
+    for (const [clubsValue, studentIds] of clubsByValue) {
+      const { data, error } = await auth.supabase
+        .from("report_cards")
+        .update({ clubs: clubsValue === "__clear__" ? null : clubsValue })
+        .eq("term_id", termId)
+        .in("student_id", studentIds)
+        .select("student_id");
+      if (error && /clubs|42703|schema cache/i.test(error.message)) {
+        if (!stored) warnings.push("Run supabase/0098_report_clubs_and_ai_comments.sql to store clubs on report cards.");
+        break;
+      }
+      if (error) {
+        if (!stored) {
+          return {
+            error: saved || savedBehavior
+              ? "Some workbook values were saved, but the term clubs lists could not be stored. Upload the file again."
+              : error.message,
+          };
+        }
+        warnings.push("Clubs were saved for the term. Report cards that already exist could not all be updated.");
+        break;
+      }
+      if (!stored) savedClubs += (data || []).length;
+    }
   }
   if (commentSaves.length) {
     try {
@@ -868,7 +1002,7 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
         commentSaves.map(({ sheet: _sheet, ...row }) => row),
       );
       await mirrorPrimaryActivityCommentsOntoSlots(auth.supabase, {
-        termId: sample.term_id,
+        termId,
         studentIds: [...new Set(commentSaves.map((row) => row.student_id))],
         commentsByKey: new Map(commentSaves.map((row) => [
           `${row.student_id}|${row.slot}`,
@@ -935,5 +1069,254 @@ export async function importMarks(formData: FormData): Promise<MarksImportResult
     body: `Uploaded ${assessmentName} workbook values (${nf(rows.length)} ${rows.length === 1 ? "mark cell" : "mark cells"}, ${nf(commentCount)} Other subject ${commentCount === 1 ? "comment" : "comments"}, ${nf(savedBehavior)} behavior ${savedBehavior === 1 ? "rating" : "ratings"}, ${nf(savedClubs)} clubs ${savedClubs === 1 ? "list" : "lists"}).`,
   });
   refreshAcademics(`${ACADEMICS_BASE}/assessments`, `${ACADEMICS_BASE}/reports`, `${ACADEMICS_BASE}/comments`, `/teacher/marksheet`, `/teacher/assessments`, `/teacher/reports`, `/teacher/comments`);
-  return { ok: extra ? `${lead} ${extra}` : lead };
+  const note = warnings.length ? ` ${[...new Set(warnings)].join(" ")}` : "";
+  return { ok: `${extra ? `${lead} ${extra}` : lead}${note}` };
+}
+
+/** Save the once-per-term behavior codes and clubs list for one class. */
+export async function saveDisciplineClubs(formData: FormData) {
+  const auth = await requireAcademics("assessments");
+  if ("error" in auth) return { error: auth.error };
+  if (!auth.office) return { error: "Only the academics office can save discipline and clubs." };
+  const termId = String(formData.get("term_id") || "").trim();
+  const classCode = String(formData.get("class_code") || "").trim();
+  const stream = streamOf(String(formData.get("stream") || ""));
+  const campus = operationalCampus(String(formData.get("campus") || ""));
+  if (!isUuid(termId) || !classCode) return { error: "This class could not be found." };
+
+  const codes = new Map<string, string>();
+  const clubs = new Map<string, string>();
+  for (const [key, value] of formData.entries()) {
+    if (key.startsWith("code:")) {
+      const id = key.slice("code:".length);
+      if (isUuid(id)) codes.set(id, String(value || "").trim().toUpperCase());
+    } else if (key.startsWith("clubs:")) {
+      const id = key.slice("clubs:".length);
+      if (isUuid(id)) clubs.set(id, String(value || "").trim());
+    }
+  }
+  const ids = [...new Set([...codes.keys(), ...clubs.keys()])];
+  if (!ids.length) return { error: "There are no pupils on this sheet." };
+  for (const code of codes.values()) {
+    if (code && !conductForBehaviorRating(code)) return { error: "Choose a behavior code from A to D." };
+  }
+
+  try {
+    await upsertTermDiscipline(auth.supabase, ids.map((id) => ({
+      student_id: id,
+      term_id: termId,
+      campus,
+      class_code: classCode,
+      stream,
+      conduct: codes.get(id) ? conductForBehaviorRating(codes.get(id) || "") : null,
+      clubs: clubs.get(id)?.trim() ? clubs.get(id)!.trim() : null,
+      updated_by: auth.user.id,
+    })));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Discipline and clubs could not be saved.";
+    if (disciplineSchemaMissing(message)) return { error: "Run supabase/0100_primary_term_discipline.sql in the Supabase SQL editor, then save again." };
+    return { error: message };
+  }
+  await logAcademics(auth.supabase, auth.user.id, {
+    kind: "marks",
+    body: `Saved term discipline and clubs for ${classLabel(classCode, stream, campus)}.`,
+  });
+  refreshAcademics(`${ACADEMICS_BASE}/assessments/marksheet`, `${ACADEMICS_BASE}/reports`);
+  return { ok: "Discipline and clubs saved for the term." };
+}
+
+type CocurricularSheetPayloadItem = {
+  subjectId: string;
+  rows: {
+    studentId: string;
+    score: string;
+    missed: boolean;
+    skills: string[];
+    freeSkills: string;
+    comment: string;
+  }[];
+};
+
+/** Save once-per-term co-curricular marks, acquired skills, and report comments for one primary class. */
+export async function saveCocurricularTermSheet(formData: FormData) {
+  const auth = await requireAcademics("assessments");
+  if ("error" in auth) return { error: auth.error };
+  if (!auth.office) return { error: "Only the academics office can save co-curricular records here." };
+
+  const termId = String(formData.get("term_id") || "").trim();
+  const classCode = String(formData.get("class_code") || "").trim();
+  const stream = streamOf(String(formData.get("stream") || ""));
+  const campus = operationalCampus(String(formData.get("campus") || ""));
+  const rawPayload = String(formData.get("payload") || "").trim();
+  if (!isUuid(termId) || !classCode) return { error: "This class could not be found." };
+
+  let items: CocurricularSheetPayloadItem[];
+  try {
+    const parsed = JSON.parse(rawPayload);
+    if (!Array.isArray(parsed)) return { error: "Co-curricular entries could not be read." };
+    items = parsed as CocurricularSheetPayloadItem[];
+  } catch {
+    return { error: "Co-curricular entries could not be read." };
+  }
+
+  const [subjectsQuery, papersQuery] = await Promise.all([
+    auth.supabase
+      .from("subjects")
+      .select("id, code, name, section, kind, sort_order, applies_from, applies_to, active, default_skills")
+      .eq("active", true),
+    auth.supabase
+      .from("assessments")
+      .select("id, subject_id, stream, campus, max_score, status")
+      .eq("term_id", termId)
+      .eq("class_code", classCode)
+      .eq("stream", stream),
+  ]);
+  if (subjectsQuery.error) return { error: subjectsQuery.error.message };
+  if (papersQuery.error) return { error: papersQuery.error.message };
+
+  const catalogue = ((subjectsQuery.data || []) as Record<string, unknown>[]).map(mapSubject);
+  const otherSubjects = catalogue
+    .filter((subject) => subject.active && subjectFits(subject, classCode) && isCocurricularSubject(subject))
+    .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+  const otherById = new Map(otherSubjects.map((subject) => [subject.id, subject]));
+  const slotBySubject = new Map(otherSubjects.map((subject, index) => [subject.id, index + 1]));
+
+  const openPapersBySubject = new Map<string, { id: string; maxScore: number }[]>();
+  for (const row of (papersQuery.data || []) as { id: string; subject_id: string; stream: string | null; campus?: string | null; max_score: number | string; status: string | null }[]) {
+    if (streamOf(row.stream) !== stream || operationalCampus(row.campus) !== campus) continue;
+    if (!otherById.has(String(row.subject_id))) continue;
+    if (markbookClosed(row.status)) continue;
+    const list = openPapersBySubject.get(String(row.subject_id)) || [];
+    list.push({ id: String(row.id), maxScore: num(row.max_score) ?? 100 });
+    openPapersBySubject.set(String(row.subject_id), list);
+  }
+
+  const now = new Date().toISOString();
+  const scoreUpserts: {
+    assessment_id: string;
+    student_id: string;
+    score: number | null;
+    missed: boolean;
+    skills: { label: string; acquired: boolean }[];
+    updated_at: string;
+  }[] = [];
+  const commentSaves: {
+    student_id: string;
+    term_id: string;
+    campus: string;
+    class_code: string;
+    stream: string;
+    slot: number;
+    subject_id: string;
+    activity_name: string;
+    comment: string | null;
+    updated_by: string;
+  }[] = [];
+
+  for (const item of items) {
+    const subject = otherById.get(String(item.subjectId || ""));
+    if (!subject) continue;
+    const openPapers = openPapersBySubject.get(subject.id) || [];
+    if (!openPapers.length) continue;
+    const slot = slotBySubject.get(subject.id) ?? null;
+    const taught = subject.default_skills || [];
+
+    for (const row of item.rows || []) {
+      if (!isUuid(row.studentId)) continue;
+      const maxScore = openPapers[0]?.maxScore ?? 100;
+      let score: number | null = null;
+      const missed = Boolean(row.missed);
+      const rawScore = String(row.score ?? "").trim();
+      if (!missed && rawScore) {
+        const parsedScore = Number(rawScore);
+        if (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > maxScore) {
+          return { error: `${subject.name}: enter a mark between 0 and ${maxScore}.` };
+        }
+        score = Math.round(parsedScore * 100) / 100;
+      }
+
+      const skills: { label: string; acquired: boolean }[] = taught.length
+        ? taught.map((label) => ({ label, acquired: (row.skills || []).includes(label) }))
+        : String(row.freeSkills || "")
+            .split(",")
+            .map((label) => label.trim())
+            .filter(Boolean)
+            .slice(0, 4)
+            .map((label) => ({ label, acquired: true }));
+
+      for (const paper of openPapers) {
+        scoreUpserts.push({
+          assessment_id: paper.id,
+          student_id: row.studentId,
+          score,
+          missed,
+          skills,
+          updated_at: now,
+        });
+      }
+
+      if (slot) {
+        const cleanComment = String(row.comment || "").trim().slice(0, 500);
+        commentSaves.push({
+          student_id: row.studentId,
+          term_id: termId,
+          campus,
+          class_code: classCode,
+          stream,
+          slot,
+          subject_id: subject.id,
+          activity_name: subject.name,
+          comment: cleanComment || null,
+          updated_by: auth.user.id,
+        });
+      }
+    }
+  }
+
+  for (let index = 0; index < scoreUpserts.length; index += 120) {
+    const slice = scoreUpserts.slice(index, index + 120);
+    const { error } = await auth.supabase
+      .from("assessment_scores")
+      .upsert(slice, { onConflict: "assessment_id,student_id" });
+    if (error) {
+      if (/skills|42703|schema cache/i.test(error.message)) {
+        const fallback = slice.map(({ skills: _omit, ...rest }) => rest);
+        const retry = await auth.supabase
+          .from("assessment_scores")
+          .upsert(fallback, { onConflict: "assessment_id,student_id" });
+        if (retry.error) return { error: retry.error.message };
+      } else {
+        return { error: error.message };
+      }
+    }
+  }
+
+  if (commentSaves.length) {
+    try {
+      await upsertPrimaryActivityComments(auth.supabase, commentSaves);
+      await mirrorPrimaryActivityCommentsOntoSlots(auth.supabase, {
+        termId,
+        studentIds: [...new Set(commentSaves.map((row) => row.student_id))],
+        commentsByKey: new Map(
+          commentSaves.map((row) => [
+            `${row.student_id}|${row.slot}`,
+            { comment: row.comment, activity_name: row.activity_name, subject_id: row.subject_id },
+          ]),
+        ),
+        clearBlank: true,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!/primary_activity_comments|schema cache|does not exist/i.test(message)) {
+        return { error: message || "Co-curricular comments could not be saved." };
+      }
+    }
+  }
+
+  await logAcademics(auth.supabase, auth.user.id, {
+    kind: "marks",
+    body: `Saved term co-curricular marks, skills and comments for ${classLabel(classCode, stream, campus)}.`,
+  });
+  refreshAcademics(`${ACADEMICS_BASE}/assessments/marksheet`, `${ACADEMICS_BASE}/assessments`, `${ACADEMICS_BASE}/reports`, `${ACADEMICS_BASE}/comments`);
+  return { ok: "Co-curricular marks, skills and comments saved for the term." };
 }

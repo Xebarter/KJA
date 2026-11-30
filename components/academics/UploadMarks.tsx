@@ -21,6 +21,8 @@ type Paper = {
   kindLabel: string;
   heldOn: string;
   classLabel: string;
+  classCode?: string;
+  campus?: string;
   classOrder: number;
   stream: string;
   subject: string;
@@ -31,6 +33,16 @@ type Paper = {
   subjectOrder: number;
   subjectKind: "core" | "cocurricular";
   skillCount: number;
+};
+
+export type TermWorkbookClass = {
+  classCode: string;
+  stream: string;
+  campus: string;
+  label: string;
+  order: number;
+  roll: number;
+  otherCount: number;
 };
 
 type Sitting = {
@@ -81,9 +93,13 @@ function groupSittings(papers: Paper[]) {
   return sittings;
 }
 
-function openPapers(sitting: Sitting | undefined) {
+function openAcademicPapers(sitting: Sitting | undefined) {
   if (!sitting) return [];
-  return sitting.classes.flatMap((group) => group.roll ? group.papers.filter((paper) => paper.status === "open") : []);
+  return sitting.classes.flatMap((group) =>
+    group.roll
+      ? group.papers.filter((paper) => paper.status === "open" && (paper.nursery || paper.subjectKind !== "cocurricular"))
+      : [],
+  );
 }
 
 function errorMessage(text: string) {
@@ -178,6 +194,8 @@ function PaperChip({
 export function UploadMarks({
   papers,
   office,
+  termId,
+  termClasses,
   otherCatalogue = [],
   otherPaperCount = 0,
   otherFillNote = "",
@@ -185,6 +203,8 @@ export function UploadMarks({
 }: {
   papers: Paper[];
   office: boolean;
+  termId?: string;
+  termClasses?: TermWorkbookClass[];
   otherCatalogue?: { id: string; name: string; skillCount: number }[];
   otherPaperCount?: number;
   otherFillNote?: string;
@@ -193,10 +213,15 @@ export function UploadMarks({
   const router = useRouter();
   const sittings = useMemo(() => groupSittings(papers), [papers]);
   const [sittingKeyValue, setSittingKeyValue] = useState(sittings[0]?.key ?? "");
-  const [picked, setPicked] = useState<string[]>(() => openPapers(sittings[0]).map((paper) => paper.id));
-  const [mode, setMode] = useState<"one" | "many">("one");
+  const [picked, setPicked] = useState<string[]>(() => openAcademicPapers(sittings[0]).map((paper) => paper.id));
+  const [mode, setMode] = useState<"one" | "many" | "term">("one");
   const [manyClass, setManyClass] = useState("");
   const [manyPicked, setManyPicked] = useState<string[]>([]);
+  const [manyIncludeTerm, setManyIncludeTerm] = useState(true);
+  const [termPickedKeys, setTermPickedKeys] = useState<string[]>([]);
+  const [termWantCoco, setTermWantCoco] = useState(true);
+  const [termWantDiscipline, setTermWantDiscipline] = useState(true);
+  const [termWantClubs, setTermWantClubs] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<MarksPreview | null>(null);
   const [askSubmit, setAskSubmit] = useState(false);
@@ -209,14 +234,58 @@ export function UploadMarks({
   busyRef.current = busy;
 
   const many = mode === "many";
+  const termMode = mode === "term";
 
-  // Primary classes that have at least one open markbook, for the several-assessments workbook.
+  const termClassKey = (entry: { classCode: string; stream: string; campus: string }) =>
+    `${entry.classCode}|${entry.stream}|${entry.campus}`;
+
+  const availableTermClasses = useMemo<TermWorkbookClass[]>(() => {
+    if (termClasses && termClasses.length) {
+      return [...termClasses]
+        .filter((entry) => entry.roll > 0)
+        .sort((a, b) => a.order - b.order || a.campus.localeCompare(b.campus) || a.stream.localeCompare(b.stream) || a.label.localeCompare(b.label));
+    }
+    const map = new Map<string, TermWorkbookClass & { otherSubjects: Set<string> }>();
+    for (const paper of papers) {
+      if (paper.nursery || !paper.roll || !paper.classCode) continue;
+      const campus = paper.campus || "Kitante";
+      const key = `${paper.classCode}|${paper.stream}|${campus}`;
+      let entry = map.get(key);
+      if (!entry) {
+        entry = {
+          classCode: paper.classCode,
+          stream: paper.stream,
+          campus,
+          label: paper.classLabel,
+          order: paper.classOrder,
+          roll: paper.roll,
+          otherCount: 0,
+          otherSubjects: new Set(),
+        };
+        map.set(key, entry);
+      }
+      if (paper.subjectKind === "cocurricular" && paper.status === "open") {
+        entry.otherSubjects.add(paper.subject);
+        entry.otherCount = entry.otherSubjects.size;
+      }
+    }
+    return [...map.values()]
+      .map(({ otherSubjects: _omit, ...entry }) => entry)
+      .sort((a, b) => a.order - b.order || a.campus.localeCompare(b.campus) || a.stream.localeCompare(b.stream) || a.label.localeCompare(b.label));
+  }, [termClasses, papers]);
+  const canTerm = availableTermClasses.length > 0;
+  const termSelected = availableTermClasses.filter((entry) => termPickedKeys.includes(termClassKey(entry)));
+  const termAllOn = availableTermClasses.length > 0 && termSelected.length === availableTermClasses.length;
+  const termPupilTotal = termSelected.reduce((sum, entry) => sum + entry.roll, 0);
+  const termAnySection = termWantCoco || termWantDiscipline || termWantClubs;
+
+  // Primary classes that have at least one open academic markbook, for the several-assessments workbook.
   const primaryClasses = useMemo(() => {
     const found = new Map<string, { label: string; order: number; stream: string }>();
     for (const entry of sittings) {
       for (const group of entry.classes) {
         if (!group.roll || group.nursery || group.papers.every((paper) => paper.nursery)) continue;
-        if (!group.papers.some((paper) => paper.status === "open")) continue;
+        if (!group.papers.some((paper) => paper.status === "open" && paper.subjectKind !== "cocurricular")) continue;
         if (!found.has(group.label)) found.set(group.label, { label: group.label, order: group.order, stream: group.stream });
       }
     }
@@ -230,9 +299,10 @@ export function UploadMarks({
     return sittings.flatMap((entry) => {
       const group = entry.classes.find((item) => item.label === label);
       if (!group || !group.roll) return [];
-      const open = group.papers.filter((paper) => paper.status === "open");
+      const academic = group.papers.filter((paper) => paper.subjectKind !== "cocurricular");
+      const open = academic.filter((paper) => paper.status === "open");
       if (!open.length) return [];
-      return [{ sitting: entry, open, locked: group.papers.length - open.length, roll: group.roll }];
+      return [{ sitting: entry, open, locked: academic.length - open.length, roll: group.roll }];
     });
   }
   const manyOptions = manyOptionsFor(activeManyClass?.label ?? "");
@@ -248,6 +318,17 @@ export function UploadMarks({
     setManyPicked(manyOptionsFor(label).map((option) => option.sitting.key));
   }
 
+  function startTerm() {
+    setMode("term");
+    setTermPickedKeys((current) =>
+      current.length ? current : availableTermClasses.map(termClassKey),
+    );
+  }
+
+  function toggleTermClass(key: string) {
+    setTermPickedKeys((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
+  }
+
   function chooseManyClass(label: string) {
     setManyClass(label);
     setManyPicked(manyOptionsFor(label).map((option) => option.sitting.key));
@@ -258,7 +339,7 @@ export function UploadMarks({
   }
 
   const sitting = sittings.find((entry) => entry.key === sittingKeyValue) ?? sittings[0];
-  const available = openPapers(sitting);
+  const available = openAcademicPapers(sitting);
   const chosen = available.filter((paper) => picked.includes(paper.id));
   const chosenClasses = sitting
     ? sitting.classes
@@ -267,14 +348,13 @@ export function UploadMarks({
     : [];
   const subjectCount = chosen.length;
   const pupilCount = chosenClasses.reduce((sum, group) => sum + group.roll, 0);
-  const sittingNurseryOnly = !many && Boolean(
+  const sittingNurseryOnly = !many && !termMode && Boolean(
     sitting?.classes.length && sitting.classes.every((group) => group.nursery || group.papers.every((paper) => paper.nursery)),
   );
   const chosenNurseryOnly = chosen.length > 0 && chosen.every((paper) => paper.nursery);
   const skillPlaces = chosenNurseryOnly
     ? chosen.reduce((sum, paper) => sum + paper.roll * (paper.skillCount || 0), 0)
     : 0;
-  const sittingHasOther = Boolean(sitting?.classes.some((group) => group.papers.some((paper) => paper.subjectKind === "cocurricular")));
   const catalogueNames = otherCatalogue.map((subject) => subject.name).slice(0, 6);
 
   useEffect(() => {
@@ -284,22 +364,8 @@ export function UploadMarks({
   useEffect(() => {
     if (sittings.some((entry) => entry.key === sittingKeyValue)) return;
     setSittingKeyValue(sittings[0]?.key ?? "");
-    setPicked(openPapers(sittings[0]).map((paper) => paper.id));
+    setPicked(openAcademicPapers(sittings[0]).map((paper) => paper.id));
   }, [sittings, sittingKeyValue]);
-
-  // When Other markbooks are backfilled onto the current sitting, select them for download.
-  const otherOpenIds = useMemo(
-    () => openPapers(sitting).filter((paper) => paper.subjectKind === "cocurricular").map((paper) => paper.id).sort().join("|"),
-    [sitting],
-  );
-  useEffect(() => {
-    if (!otherOpenIds) return;
-    const ids = otherOpenIds.split("|").filter(Boolean);
-    setPicked((current) => {
-      const add = ids.filter((id) => !current.includes(id));
-      return add.length ? [...current, ...add] : current;
-    });
-  }, [otherOpenIds]);
 
   useEffect(() => {
     if (!askSubmit) return;
@@ -321,8 +387,9 @@ export function UploadMarks({
       const key = (event as CustomEvent<string>).detail;
       const next = sittings.find((entry) => entry.key === key);
       if (!next) return;
+      setMode("one");
       setSittingKeyValue(key);
-      setPicked(openPapers(next).map((paper) => paper.id));
+      setPicked(openAcademicPapers(next).map((paper) => paper.id));
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       document.getElementById("marks-sheet")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
     }
@@ -333,7 +400,7 @@ export function UploadMarks({
   function chooseSitting(key: string) {
     const next = sittings.find((entry) => entry.key === key);
     setSittingKeyValue(key);
-    setPicked(openPapers(next).map((paper) => paper.id));
+    setPicked(openAcademicPapers(next).map((paper) => paper.id));
   }
 
   function togglePaper(id: string) {
@@ -341,7 +408,9 @@ export function UploadMarks({
   }
 
   function toggleClass(group: ClassGroup, on: boolean) {
-    const ids = group.papers.filter((paper) => paper.status === "open" && group.roll).map((paper) => paper.id);
+    const ids = group.papers
+      .filter((paper) => paper.status === "open" && group.roll && (paper.nursery || paper.subjectKind !== "cocurricular"))
+      .map((paper) => paper.id);
     setPicked((current) => on ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id)));
   }
 
@@ -368,26 +437,42 @@ export function UploadMarks({
     else if (chosenClasses.length) scope = `${nf(chosenClasses.length)} streams · ${nf(subjectCount)} subjects`;
     if (subjectCount) scope += ` · ${nf(pupilCount)} ${pupilCount === 1 ? "pupil" : "pupils"}`;
   }
-  const otherChosen = chosen.filter((paper) => paper.subjectKind === "cocurricular");
-  const otherWithoutSkills = otherChosen.filter((paper) => paper.skillCount < 1);
-  const otherWithSkills = otherChosen.filter((paper) => paper.skillCount > 0);
   const handed = preview?.sheets.reduce((sum, sheet) => sum + sheet.scores + sheet.missed, 0) ?? 0;
   const termSaves = (preview?.behavior || 0) + (preview?.clubs || 0);
   const actionCount = handed + termSaves || preview?.ready || 0;
   const termWhat = preview?.behavior && preview?.clubs ? "behavior and clubs" : preview?.clubs ? "clubs" : "behavior";
-  const previewNursery = Boolean(preview?.nursery || (!many && chosenNurseryOnly));
+  const previewNursery = Boolean(preview?.nursery || (!many && !termMode && chosenNurseryOnly));
   const downloadIds = many ? manyPaperIds : chosen.map((paper) => paper.id);
 
   async function download() {
-    if (!downloadIds.length || busy) return;
+    if (busy) return;
+    if (termMode ? !termSelected.length || !termAnySection : !downloadIds.length) return;
     setBusy("download");
     setError("");
     setOk("");
     try {
+      const payload = termMode
+        ? {
+            mode: "term",
+            termId,
+            sections: {
+              cocurricular: termWantCoco,
+              discipline: termWantDiscipline,
+              clubs: termWantClubs,
+            },
+            classes: termSelected.map((entry) => ({
+              classCode: entry.classCode,
+              stream: entry.stream,
+              campus: entry.campus,
+            })),
+          }
+        : many
+          ? { papers: downloadIds, includeTermSheets: manyIncludeTerm }
+          : { papers: downloadIds, includeTermSheets: false };
       const response = await fetch(sheetPath, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ papers: downloadIds }),
+        body: JSON.stringify(payload),
       });
       const type = (response.headers.get("content-type") || "").toLowerCase();
       if (!response.ok) {
@@ -517,17 +602,121 @@ export function UploadMarks({
               </p>
             </div>
           </div>
-          {canMany ? (
+          {canMany || canTerm ? (
             <div className="asm-chips" role="group" aria-label="Workbook type">
-              <button type="button" className={`asm-chip${!many ? " is-on" : ""}`} aria-pressed={!many} disabled={busy !== ""} onClick={() => setMode("one")}>
+              <button type="button" className={`asm-chip${mode === "one" ? " is-on" : ""}`} aria-pressed={mode === "one"} disabled={busy !== ""} onClick={() => setMode("one")}>
                 One assessment
               </button>
-              <button type="button" className={`asm-chip${many ? " is-on" : ""}`} aria-pressed={many} disabled={busy !== ""} onClick={startMany}>
-                Several assessments, one class
-              </button>
+              {canMany ? (
+                <button type="button" className={`asm-chip${many ? " is-on" : ""}`} aria-pressed={many} disabled={busy !== ""} onClick={startMany}>
+                  Several assessments, one class
+                </button>
+              ) : null}
+              {canTerm ? (
+                <button type="button" className={`asm-chip${termMode ? " is-on" : ""}`} aria-pressed={termMode} disabled={busy !== ""} onClick={startTerm}>
+                  Co-curricular, Discipline &amp; Clubs
+                </button>
+              ) : null}
             </div>
           ) : null}
-          {many ? (
+          {termMode ? (
+            <>
+              <div className="asm-chip-block">
+                <p className="asm-chip-label">Sheets to include</p>
+                <div className="asm-chips" role="group" aria-label="Term sheets to include">
+                  <button
+                    type="button"
+                    className={`asm-chip${termWantCoco ? " is-on" : ""}`}
+                    aria-pressed={termWantCoco}
+                    disabled={busy !== ""}
+                    onClick={() => setTermWantCoco((current) => !current)}
+                  >
+                    Co-curricular
+                  </button>
+                  <button
+                    type="button"
+                    className={`asm-chip${termWantDiscipline ? " is-on" : ""}`}
+                    aria-pressed={termWantDiscipline}
+                    disabled={busy !== ""}
+                    onClick={() => setTermWantDiscipline((current) => !current)}
+                  >
+                    Discipline
+                  </button>
+                  <button
+                    type="button"
+                    className={`asm-chip${termWantClubs ? " is-on" : ""}`}
+                    aria-pressed={termWantClubs}
+                    disabled={busy !== ""}
+                    onClick={() => setTermWantClubs((current) => !current)}
+                  >
+                    Clubs
+                  </button>
+                </div>
+              </div>
+              <div className="asm-streams">
+                <label className="asm-master">
+                  <input
+                    type="checkbox"
+                    checked={termAllOn}
+                    ref={(node) => { if (node) node.indeterminate = termSelected.length > 0 && !termAllOn; }}
+                    disabled={!availableTermClasses.length || busy !== ""}
+                    onChange={(event) => setTermPickedKeys(event.target.checked ? availableTermClasses.map(termClassKey) : [])}
+                  />
+                  <span>All primary classes</span>
+                </label>
+                {availableTermClasses.map((entry) => {
+                  const key = termClassKey(entry);
+                  return (
+                    <div key={key} className="asm-stream">
+                      <label className="asm-master">
+                        <input
+                          type="checkbox"
+                          checked={termPickedKeys.includes(key)}
+                          disabled={busy !== ""}
+                          onChange={() => toggleTermClass(key)}
+                        />
+                        <span>
+                          <strong>{entry.label}</strong>
+                          <small>
+                            {nf(entry.roll)} {entry.roll === 1 ? "pupil" : "pupils"}
+                            {termWantCoco && entry.otherCount ? ` · ${nf(entry.otherCount)} co-curricular` : ""}
+                          </small>
+                        </span>
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="asm-note">
+                {!termAnySection
+                  ? "Choose at least one sheet above: Co-curricular, Discipline, or Clubs."
+                  : termSelected.length
+                    ? `${nf(termSelected.length)} ${termSelected.length === 1 ? "class" : "classes"} · ${nf(termPupilTotal)} ${termPupilTotal === 1 ? "pupil" : "pupils"} · Saved once for the whole term.`
+                    : "Choose the primary classes to include in this term workbook."}
+              </p>
+              {termAnySection ? (
+                <p className="asm-note">
+                  Each selected class gets{" "}
+                  {[
+                    termWantCoco ? "a Co-curricular sheet (marks, skills and comments)" : "",
+                    termWantDiscipline && termWantClubs
+                      ? "a Discipline & Clubs sheet"
+                      : termWantDiscipline
+                        ? "a Discipline sheet (behavior A–D)"
+                        : termWantClubs
+                          ? "a Clubs sheet"
+                          : "",
+                  ].filter(Boolean).join(" and ")}
+                  , saved once for the term.
+                  {termWantCoco && catalogueNames.length ? ` Co-curricular subjects: ${catalogueNames.join(", ")}${otherCatalogue.length > catalogueNames.length ? "…" : ""}.` : ""}
+                </p>
+              ) : null}
+              <button type="button" className="asm-commit" disabled={!termSelected.length || !termAnySection || busy !== ""} onClick={download}>
+                <i className={`fa-solid ${busy === "download" ? "fa-spinner fa-spin" : "fa-file-arrow-down"}`} aria-hidden="true" />
+                {busy === "download" ? "Preparing the workbook" : "Download term workbook"}
+              </button>
+            </>
+          ) : many ? (
             <>
               <label className="ofc-field">
                 <span>Class</span>
@@ -561,7 +750,7 @@ export function UploadMarks({
                         <strong>{option.sitting.name}</strong>
                         <small>
                           {[option.sitting.kindLabel, option.sitting.heldOn].filter(Boolean).join(" · ")}
-                          {` · ${nf(option.open.length)} ${option.open.length === 1 ? "subject" : "subjects"}`}
+                          {` · ${nf(option.open.length)} academic ${option.open.length === 1 ? "subject" : "subjects"}`}
                           {option.locked ? ` · ${nf(option.locked)} locked or submitted, skipped` : ""}
                         </small>
                       </span>
@@ -569,13 +758,29 @@ export function UploadMarks({
                   </div>
                 ))}
               </div>
+              <div className="asm-stream">
+                <label className="asm-master">
+                  <input
+                    type="checkbox"
+                    checked={manyIncludeTerm}
+                    disabled={busy !== ""}
+                    onChange={(event) => setManyIncludeTerm(event.target.checked)}
+                  />
+                  <span>
+                    <strong>Include Co-curricular, Discipline &amp; Clubs</strong>
+                    <small>Add once-per-term co-curricular marks, skills, comments, behavior and clubs sheets.</small>
+                  </span>
+                </label>
+              </div>
               <p className="asm-note">
                 {manySelected.length
-                  ? `${activeManyClass?.label} · ${nf(manySelected.length)} ${manySelected.length === 1 ? "assessment" : "assessments"} · ${nf(manyPaperIds.length)} markbooks · ${nf(manyOptions[0]?.roll || 0)} pupils${manyLocked ? ` · ${nf(manyLocked)} locked or submitted markbooks skipped` : ""}`
+                  ? `${activeManyClass?.label} · ${nf(manySelected.length)} ${manySelected.length === 1 ? "assessment" : "assessments"} · ${nf(manyPaperIds.length)} academic markbooks · ${nf(manyOptions[0]?.roll || 0)} pupils${manyLocked ? ` · ${nf(manyLocked)} locked or submitted markbooks skipped` : ""}`
                   : "Choose the assessments to put in the workbook."}
               </p>
               <p className="asm-note">
-                Every assessment gets its own sheet. Behavior and clubs are on the last sheet, Discipline &amp; Clubs, so they are saved once for the term.
+                {manyIncludeTerm
+                  ? "Every assessment gets its own Academic sheet, followed by Co-curricular (marks, skills & comments) and Discipline & Clubs, saved once for the term."
+                  : "Every selected assessment gets its own Academic sheet only. You can download Co-curricular, Discipline & Clubs separately from its tab above."}
               </p>
               <button type="button" className="asm-commit" disabled={!manyPaperIds.length || busy !== ""} onClick={download}>
                 <i className={`fa-solid ${busy === "download" ? "fa-spinner fa-spin" : "fa-file-arrow-down"}`} aria-hidden="true" />
@@ -605,14 +810,14 @@ export function UploadMarks({
                 <span>{sittingNurseryOnly ? "All open nursery classes" : "All open markbooks"}</span>
               </label>
               {sitting.classes.map((group) => {
-                const open = group.papers.filter((paper) => paper.status === "open" && group.roll);
+                const academic = group.papers.filter((paper) => paper.nursery || paper.subjectKind !== "cocurricular");
+                const open = academic.filter((paper) => paper.status === "open" && group.roll);
                 const selected = open.filter((paper) => picked.includes(paper.id)).length;
                 const names = new Map<string, number>();
-                for (const paper of group.papers) names.set(paper.subject, (names.get(paper.subject) || 0) + 1);
-                const academic = group.papers.filter((paper) => paper.subjectKind !== "cocurricular");
-                const other = group.papers.filter((paper) => paper.subjectKind === "cocurricular");
+                for (const paper of academic) names.set(paper.subject, (names.get(paper.subject) || 0) + 1);
                 const nurseryGroup = group.nursery || group.papers.every((paper) => paper.nursery);
                 const skillCount = group.papers[0]?.skillCount || 0;
+                if (!academic.length) return null;
                 return (
                   <div key={group.label} className={`asm-stream${nurseryGroup ? " is-nursery" : ""}`}>
                     <label className="asm-master">
@@ -627,11 +832,7 @@ export function UploadMarks({
                         <strong>{group.label}</strong>
                         <small>
                           {group.roll ? `${nf(group.roll)} ${group.roll === 1 ? "pupil" : "pupils"}` : "No pupils on roll"}
-                          {nurseryGroup
-                            ? ` · ${skillCount ? `${nf(skillCount)} skills` : "Developmental skills"}`
-                            : other.length
-                              ? ` · ${nf(other.length)} Other`
-                              : ""}
+                          {nurseryGroup ? ` · ${skillCount ? `${nf(skillCount)} skills` : "Developmental skills"}` : ""}
                         </small>
                       </span>
                     </label>
@@ -640,26 +841,6 @@ export function UploadMarks({
                         <p className="asm-chip-label">Academic</p>
                         <div className="asm-chips">
                           {academic.map((paper) => (
-                            <PaperChip
-                              key={paper.id}
-                              paper={paper}
-                              names={names}
-                              on={picked.includes(paper.id)}
-                              locked={paper.status !== "open" || !group.roll}
-                              hasRoll={Boolean(group.roll)}
-                              office={office}
-                              busy={busy !== ""}
-                              onToggle={() => togglePaper(paper.id)}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                    {!nurseryGroup && other.length ? (
-                      <div className="asm-chip-block is-other">
-                        <p className="asm-chip-label">Other <em>marks and skills for the co-curricular table</em></p>
-                        <div className="asm-chips">
-                          {other.map((paper) => (
                             <PaperChip
                               key={paper.id}
                               paper={paper}
@@ -686,32 +867,12 @@ export function UploadMarks({
               : office
                 ? sittingNurseryOnly
                   ? "Every developmental assessment in this sitting is locked. Unlock one before downloading a sheet."
-                  : "Every markbook in this assessment is locked. Unlock one on the class marksheet before downloading a sheet."
-                : "Every markbook in this assessment is locked."}
+                  : "Every academic markbook in this assessment is locked. Unlock one on the class marksheet before downloading a sheet."
+                : "Every academic markbook in this assessment is locked."}
           </p>
-          {!sittingNurseryOnly && sitting && !sittingHasOther && otherCatalogue.length ? (
+          {!sittingNurseryOnly && canTerm ? (
             <p className="asm-note is-hint">
-              {otherPaperCount === 0 ? (
-                <>
-                  Other subjects are on the Subjects page ({catalogueNames.join(", ")}
-                  {otherCatalogue.length > catalogueNames.length ? "…" : ""}) but have no markbooks in this assessment yet.
-                  Refresh this page or re-run <strong>Set assessment</strong> with the same name to add them.
-                </>
-              ) : (
-                <>This sitting has no Other subjects. Check that each Other subject is taught in these classes (Subjects page).</>
-              )}
-            </p>
-          ) : null}
-          {!sittingNurseryOnly && otherWithSkills.length ? (
-            <p className="asm-note">
-              Other subjects include a Comment column and Skills acquired columns (Yes for each skill set on the Subjects page). A comment can be typed instead of a mark and skills, and it is saved onto the report card.
-            </p>
-          ) : null}
-          {!sittingNurseryOnly && otherWithoutSkills.length ? (
-            <p className="asm-note is-hint">
-              {otherWithoutSkills.length === 1
-                ? `${otherWithoutSkills[0].subject} has no skills listed on Subjects yet. The workbook has a Comment column and a Major skills learnt column. Type a comment instead of a mark and skills, or list up to 4 skills on the first pupil row.`
-                : `${nf(otherWithoutSkills.length)} Other subjects have no skills listed yet. Each has a Comment column and a Major skills learnt column. Type a comment instead of a mark and skills, or list up to 4 skills on the first pupil row.`}
+              Co-curricular marks, skills, comments, behavior and clubs are collected once per term — switch to <strong>Co-curricular, Discipline &amp; Clubs</strong> above to download that workbook separately.
             </p>
           ) : null}
           <button type="button" className="asm-commit" disabled={!chosen.length || busy !== ""} onClick={download}>

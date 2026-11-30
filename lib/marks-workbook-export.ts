@@ -18,7 +18,8 @@ import { ensureOtherMarkbooks } from "@/lib/academics-other-papers";
 import { loadRoll } from "@/lib/academics-roll";
 import { operationalCampus } from "@/lib/campuses";
 import { contentDisposition } from "@/lib/download-headers";
-import { loadActiveClubsByStudent, normalizeClubsList } from "@/lib/report-clubs";
+import { normalizeClubsList } from "@/lib/report-clubs";
+import { disciplineSchemaMissing, loadTermDisciplineMap } from "@/lib/term-discipline";
 import {
   buildMarksWorkbook,
   marksWorkbookFilename,
@@ -26,6 +27,7 @@ import {
   type MarksBookBand,
   type MarksBookPaper,
   type MarksBookScore,
+  type MarksBookTermClass,
 } from "@/lib/marks-workbook";
 import {
   groupSkillsByDomain,
@@ -105,8 +107,8 @@ export type MarksWorkbookAuth = {
   allowedPaperIds?: Set<string>;
 };
 
-export function shouldExpandOtherMarkbooks(subjectIds: readonly string[]) {
-  return new Set(subjectIds).size > 1;
+export function shouldExpandOtherMarkbooks(subjectIds: readonly string[], includeTermSheets = true) {
+  return includeTermSheets && new Set(subjectIds).size > 1;
 }
 
 function workbookResponse(bytes: Buffer | Uint8Array, filename: string) {
@@ -306,17 +308,357 @@ async function prepareNurseryDsbaWorkbookResponse(
   return workbookResponse(bytes, nurseryDsbaWorkbookFilename(usable[0].name, labels));
 }
 
+type TermClassInput = { classCode: string; stream: string; campus: string };
+
+async function prepareTermWorkbookResponse(
+  auth: MarksWorkbookAuth,
+  body: { termId?: unknown; classes?: unknown; sections?: unknown },
+): Promise<Response> {
+  const rawSections = body.sections && typeof body.sections === "object"
+    ? (body.sections as { cocurricular?: unknown; discipline?: unknown; clubs?: unknown })
+    : null;
+  const wantCocurricular = rawSections ? rawSections.cocurricular !== false : true;
+  const wantDiscipline = rawSections ? rawSections.discipline !== false : true;
+  const wantClubs = rawSections ? rawSections.clubs !== false : true;
+  if (!wantCocurricular && !wantDiscipline && !wantClubs) {
+    return new Response("Choose at least one sheet to include: Co-curricular, Discipline, or Clubs.", { status: 400 });
+  }
+  const rawClasses = Array.isArray(body.classes) ? body.classes : [];
+  const requested: TermClassInput[] = [];
+  const seenKeys = new Set<string>();
+  for (const entry of rawClasses) {
+    if (!entry || typeof entry !== "object") continue;
+    const classCode = typeof (entry as { classCode?: unknown }).classCode === "string" ? (entry as { classCode: string }).classCode.trim() : "";
+    const stream = streamOf(typeof (entry as { stream?: unknown }).stream === "string" ? (entry as { stream: string }).stream : "");
+    const campus = operationalCampus(typeof (entry as { campus?: unknown }).campus === "string" ? (entry as { campus: string }).campus : "");
+    if (!classCode || classSection(classCode) !== "primary") continue;
+    const key = `${classCode}|${stream}|${campus}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    requested.push({ classCode, stream, campus });
+  }
+  if (!requested.length) {
+    return new Response("Choose at least one primary class.", { status: 400 });
+  }
+  if (requested.length > 40) {
+    return new Response("Choose 40 classes or fewer for one workbook.", { status: 400 });
+  }
+
+  let termId = typeof body.termId === "string" && isUuid(body.termId) ? body.termId : "";
+  if (!termId) {
+    const current = await auth.supabase.from("fee_terms").select("id").eq("is_current", true).maybeSingle();
+    termId = current.data?.id ? String(current.data.id) : "";
+  }
+  if (!termId) {
+    return new Response("Ask Accounts to mark a term as current before downloading a sheet.", { status: 400 });
+  }
+
+  if (auth.office) {
+    try {
+      await ensureOtherMarkbooks(auth.supabase, termId, auth.userId);
+    } catch {
+      /* Continue with available papers. */
+    }
+  }
+
+  const classCodes = [...new Set(requested.map((entry) => entry.classCode))];
+  const [termQuery, catalogueQuery, roll] = await Promise.all([
+    auth.supabase.from("fee_terms").select("label").eq("id", termId).maybeSingle(),
+    auth.supabase
+      .from("subjects")
+      .select("id, code, name, section, kind, sort_order, applies_from, applies_to, active, default_skills")
+      .eq("active", true),
+    loadRoll(auth.supabase, auth.userId, classCodes),
+  ]);
+  if (catalogueQuery.error) return new Response("The subjects could not be loaded.", { status: 500 });
+
+  const catalogue = ((catalogueQuery.data || []) as Record<string, unknown>[]).map(mapSubject);
+  const otherSubjects = catalogue.filter((subject) => subject.active && isCocurricularSubject(subject));
+  const otherSubjectIds = otherSubjects.map((subject) => subject.id);
+
+  const otherPapersRaw = otherSubjectIds.length
+    ? await fetchAll<PaperRow>((from, to) =>
+        auth.supabase
+          .from("assessments")
+          .select("id, term_id, class_code, stream, campus, subject_id, name, kind, max_score, held_on, status")
+          .eq("term_id", termId)
+          .in("class_code", classCodes)
+          .in("subject_id", otherSubjectIds)
+          .order("id")
+          .range(from, to),
+      )
+    : [];
+
+  const classKeyOf = (paper: PaperRow) => `${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}`;
+  const otherSubjectById = new Map(otherSubjects.map((subject) => [subject.id, subject]));
+  const openPapers = otherPapersRaw.filter((paper) => {
+    if (!seenKeys.has(classKeyOf(paper))) return false;
+    // Only subjects marked Other on the Subjects page that still apply to this class.
+    const subject = otherSubjectById.get(paper.subject_id);
+    if (!subject || !subjectFits(subject, paper.class_code)) return false;
+    if (markbookClosed(paper.status)) return false;
+    if (auth.allowedPaperIds && !auth.allowedPaperIds.has(paper.id)) return false;
+    return true;
+  });
+
+  const selectedRoll = roll.filter((pupil) =>
+    seenKeys.has(`${pupil.class_code}|${streamOf(pupil.stream)}|${operationalCampus(pupil.campus)}`),
+  );
+  if (!selectedRoll.length) {
+    return new Response("None of the chosen classes have pupils on roll.", { status: 400 });
+  }
+  const onRollKeys = new Set(
+    selectedRoll.map((pupil) => `${pupil.class_code}|${streamOf(pupil.stream)}|${operationalCampus(pupil.campus)}`),
+  );
+  const usable = openPapers.filter((paper) => onRollKeys.has(classKeyOf(paper)));
+  if (wantCocurricular && !wantDiscipline && !wantClubs && !usable.length) {
+    const anyFits = classCodes.some((code) => otherSubjects.some((subject) => subjectFits(subject, code)));
+    return new Response(
+      anyFits
+        ? "The subjects marked Other for these classes have no open markbooks this term. Unlock them on the class marksheet or set an assessment first."
+        : "No subjects are marked Other for the chosen classes. Mark them as Other on the Subjects page first.",
+      { status: 400 },
+    );
+  }
+  const pupilIds = [...new Set(selectedRoll.map((pupil) => pupil.id))];
+
+  const conductByStudent = new Map<string, string | null>();
+  const clubsByStudent = new Map<string, string | null>();
+  const cardPupils = new Set<string>();
+  for (let index = 0; index < pupilIds.length; index += 200) {
+    const slice = pupilIds.slice(index, index + 200);
+    let { data, error } = await auth.supabase
+      .from("report_cards")
+      .select("student_id, conduct, clubs")
+      .eq("term_id", termId)
+      .in("student_id", slice);
+    if (error && /clubs|42703|schema cache/i.test(error.message)) {
+      const fallback = await auth.supabase
+        .from("report_cards")
+        .select("student_id, conduct")
+        .eq("term_id", termId)
+        .in("student_id", slice);
+      data = (fallback.data || []).map((row) => ({ ...row, clubs: null }));
+      error = fallback.error;
+    }
+    if (error) return new Response("The term behavior ratings could not be loaded.", { status: 500 });
+    for (const card of data || []) {
+      const sid = String(card.student_id);
+      cardPupils.add(sid);
+      conductByStudent.set(sid, card.conduct as string | null);
+      clubsByStudent.set(sid, normalizeClubsList(card.clubs as string | null));
+    }
+  }
+  try {
+    const stored = await loadTermDisciplineMap(auth.supabase, termId, pupilIds);
+    for (const [sid, row] of stored) {
+      if (cardPupils.has(sid)) continue;
+      if (row.conduct) conductByStudent.set(sid, row.conduct);
+      if (row.clubs) clubsByStudent.set(sid, row.clubs);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (!disciplineSchemaMissing(message)) return new Response("The term behavior ratings could not be loaded.", { status: 500 });
+  }
+
+  let activityCommentMap = new Map<string, string>();
+  try {
+    activityCommentMap = await primaryActivityCommentMapForTerm(auth.supabase, termId, pupilIds);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (!/primary_activity_comments|schema cache|does not exist/i.test(message)) {
+      return new Response("The Other subject comments could not be loaded.", { status: 500 });
+    }
+  }
+  const activityComments = [...activityCommentMap.entries()].flatMap(([key, comment]) => {
+    const split = key.lastIndexOf("|");
+    const slot = Number(key.slice(split + 1));
+    if (split < 0 || !Number.isInteger(slot) || slot < 1 || !comment.trim()) return [];
+    return [{ studentId: key.slice(0, split), slot, comment: comment.trim() }];
+  });
+
+  const scores: { assessment_id: string; student_id: string; score: number | null; missed: boolean; skills?: unknown }[] = [];
+  for (let index = 0; index < usable.length; index += 80) {
+    const slice = usable.slice(index, index + 80).map((paper) => paper.id);
+    try {
+      scores.push(
+        ...(await fetchAll<{ assessment_id: string; student_id: string; score: number | null; missed: boolean; skills?: unknown }>((from, to) =>
+          auth.supabase
+            .from("assessment_scores")
+            .select("assessment_id, student_id, score, missed, skills")
+            .in("assessment_id", slice)
+            .order("assessment_id")
+            .range(from, to),
+        )),
+      );
+    } catch {
+      scores.push(
+        ...(await fetchAll<{ assessment_id: string; student_id: string; score: number | null; missed: boolean }>((from, to) =>
+          auth.supabase
+            .from("assessment_scores")
+            .select("assessment_id, student_id, score, missed")
+            .in("assessment_id", slice)
+            .order("assessment_id")
+            .range(from, to),
+        )),
+      );
+    }
+  }
+
+  const marks: MarksBookScore[] = scores.map((score) => ({
+    assessmentId: score.assessment_id,
+    studentId: score.student_id,
+    score: num(score.score),
+    missed: Boolean(score.missed),
+    skills: Array.isArray(score.skills)
+      ? score.skills
+          .map((item) => {
+            if (!item || typeof item !== "object") return null;
+            const label = typeof (item as { label?: unknown }).label === "string" ? (item as { label: string }).label.trim() : "";
+            if (!label) return null;
+            return { label, acquired: Boolean((item as { acquired?: unknown }).acquired) };
+          })
+          .filter((item): item is { label: string; acquired: boolean } => Boolean(item))
+      : [],
+  }));
+
+  const scoreSkillsByPaper = new Map<string, string[]>();
+  for (const mark of marks) {
+    for (const skill of mark.skills || []) {
+      const list = scoreSkillsByPaper.get(mark.assessmentId) || [];
+      if (!list.some((label) => label.toLowerCase() === skill.label.toLowerCase())) {
+        list.push(skill.label);
+        scoreSkillsByPaper.set(mark.assessmentId, list);
+      }
+    }
+  }
+
+  const subjectById = new Map(otherSubjects.map((subject) => [subject.id, subject]));
+  const commentSlotsByClass = new Map<string, Map<string, number>>();
+  const commentSlotFor = (classCode: string, subjectId: string) => {
+    let slots = commentSlotsByClass.get(classCode);
+    if (!slots) {
+      const ranked = otherSubjects
+        .filter((subject) => subjectFits(subject, classCode))
+        .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+      slots = new Map(ranked.map((subject, index) => [subject.id, index + 1]));
+      commentSlotsByClass.set(classCode, slots);
+    }
+    return slots.get(subjectId) ?? null;
+  };
+
+  const bookPapers: MarksBookPaper[] = usable.map((paper) => {
+    const subject = subjectById.get(paper.subject_id);
+    const fromCatalogue = subject?.default_skills || [];
+    const fromScores = scoreSkillsByPaper.get(paper.id) || [];
+    const skills: string[] = [];
+    for (const label of [...fromCatalogue, ...fromScores]) {
+      if (!skills.some((row) => row.toLowerCase() === label.toLowerCase())) skills.push(label);
+      if (skills.length >= 8) break;
+    }
+    return {
+      id: paper.id,
+      campus: operationalCampus(paper.campus),
+      classCode: paper.class_code,
+      className: className(paper.class_code),
+      stream: streamOf(paper.stream),
+      label: `${classLabel(paper.class_code, paper.stream)} · ${operationalCampus(paper.campus)}`,
+      order: classOrder(paper.class_code) ?? 99,
+      section: "primary",
+      subject: subject?.name || "Subject",
+      maxScore: num(paper.max_score) ?? 100,
+      sort: subject?.sort_order ?? 0,
+      skills,
+      skillsFreeText: skills.length === 0,
+      subjectId: paper.subject_id,
+      commentSlot: commentSlotFor(paper.class_code, paper.subject_id),
+      sitting: {
+        name: paper.name,
+        kind: paper.kind,
+        kindLabel: kindLabel(paper.kind),
+        heldOn: shortDay(paper.held_on),
+        heldOnIso: paper.held_on || "",
+      },
+    };
+  });
+
+  const termClasses: MarksBookTermClass[] = requested
+    .filter((entry) => onRollKeys.has(`${entry.classCode}|${entry.stream}|${entry.campus}`))
+    .map((entry) => ({
+      classCode: entry.classCode,
+      className: className(entry.classCode),
+      stream: entry.stream,
+      campus: entry.campus,
+      label: `${classLabel(entry.classCode, entry.stream)} · ${entry.campus}`,
+      order: classOrder(entry.classCode) ?? 99,
+      section: "primary",
+    }));
+
+  const titleParts = [
+    wantCocurricular ? "Co-curricular" : "",
+    wantDiscipline ? "Discipline" : "",
+    wantClubs ? "Clubs" : "",
+  ].filter(Boolean);
+  const workbookTitle = titleParts.join(", ");
+
+  const bytes = await buildMarksWorkbook({
+    termId,
+    term: termQuery.data?.label || "Current term",
+    name: workbookTitle,
+    kind: "term",
+    kindLabel: "Term return",
+    heldOn: "",
+    heldOnIso: "",
+    preparedOn: longDay(kampalaToday()),
+    mode: "term",
+    termSections: {
+      cocurricular: wantCocurricular,
+      discipline: wantDiscipline,
+      clubs: wantClubs,
+    },
+    termClasses,
+    papers: wantCocurricular ? bookPapers : [],
+    pupils: selectedRoll.map((pupil) => ({
+      id: pupil.id,
+      number: pupil.student_number || "",
+      name: pupil.full_name,
+      classCode: pupil.class_code || "",
+      stream: streamOf(pupil.stream),
+      campus: operationalCampus(pupil.campus),
+      behavior: wantDiscipline ? behaviorRatingForConduct(conductByStudent.get(pupil.id)) : null,
+      clubs: wantClubs ? clubsByStudent.get(pupil.id) || null : null,
+    })),
+    scores: wantCocurricular ? marks : [],
+    bands: [],
+    activityComments: wantCocurricular ? activityComments : [],
+  });
+
+  const labels = termClasses.map((entry) => entry.label);
+  const filenameStem = titleParts.join(" and ").replace(/ and ([^ ]+) and /, ", $1 and ");
+  return workbookResponse(bytes, marksWorkbookFilename(filenameStem, labels));
+}
+
 /** Build the marks Excel response shared by academics office and teacher desks. */
 export async function prepareMarksWorkbookResponse(
   request: Request,
   auth: MarksWorkbookAuth,
 ): Promise<Response> {
-  let body: { papers?: unknown };
+  let body: { mode?: unknown; termId?: unknown; classes?: unknown; sections?: unknown; papers?: unknown; includeTermSheets?: unknown };
   try {
     body = await request.json();
   } catch {
     return new Response("Choose at least one subject.", { status: 400 });
   }
+  if (body.mode === "term") {
+    try {
+      return await prepareTermWorkbookResponse(auth, body);
+    } catch (error) {
+      console.error("[marks-workbook-export:term]", error);
+      if (error instanceof MarksBookError) return new Response(error.message, { status: 400 });
+      return new Response("The workbook could not be prepared.", { status: 500 });
+    }
+  }
+  const includeTermSheets = body.includeTermSheets !== false;
   const ids = [
     ...new Set(
       (Array.isArray(body.papers) ? body.papers : []).filter(
@@ -382,7 +724,7 @@ export async function prepareMarksWorkbookResponse(
     }
 
     const termId = String(papers[0].term_id);
-    if (auth.office) {
+    if (auth.office && multi && includeTermSheets) {
       try {
         await ensureOtherMarkbooks(auth.supabase, termId, auth.userId);
       } catch {
@@ -390,14 +732,19 @@ export async function prepareMarksWorkbookResponse(
       }
     }
 
-    // Pull Other subjects for the chosen classes when the picker only had Academic papers.
-    if ((auth.office || !auth.allowedPaperIds) && shouldExpandOtherMarkbooks(papers.map((paper) => paper.subject_id))) {
+    // Only expand Other (co-curricular) markbooks for multi-assessment workbooks when requested.
+    // Single-assessment workbooks stay academic-only; co-curricular, discipline & clubs have their own term workbook.
+    if (multi && includeTermSheets && (auth.office || !auth.allowedPaperIds) && shouldExpandOtherMarkbooks(papers.map((paper) => paper.subject_id), includeTermSheets)) {
       const chosenKeys = new Set(papers.map(classKeyOf));
-      const { data: kindRows } = await auth.supabase.from("subjects").select("id, kind").eq("active", true);
-      const otherIds = new Set(
-        (kindRows || [])
-          .filter((row) => isCocurricularSubject(String(row.kind || "")))
-          .map((row) => String(row.id)),
+      const { data: kindRows } = await auth.supabase
+        .from("subjects")
+        .select("id, code, name, section, kind, sort_order, applies_from, applies_to, active, default_skills")
+        .eq("active", true);
+      const otherById = new Map(
+        ((kindRows || []) as Record<string, unknown>[])
+          .map(mapSubject)
+          .filter((subject) => subject.active && isCocurricularSubject(subject))
+          .map((subject) => [subject.id, subject] as const),
       );
       const have = new Set(papers.map((paper) => paper.id));
       // One lookup per assessment so every sitting gets its Other subjects too.
@@ -415,7 +762,8 @@ export async function prepareMarksWorkbookResponse(
         for (const row of sittingRows) {
           if (have.has(row.id)) continue;
           if (!chosenKeys.has(classKeyOf(row))) continue;
-          if (!otherIds.has(row.subject_id)) continue;
+          const otherSubject = otherById.get(row.subject_id);
+          if (!otherSubject || !subjectFits(otherSubject, row.class_code)) continue;
           if (auth.allowedPaperIds && !auth.allowedPaperIds.has(row.id)) continue;
           papers.push(row);
           have.add(row.id);
@@ -481,48 +829,67 @@ export async function prepareMarksWorkbookResponse(
       return slots.get(subjectId) ?? null;
     };
     const onRoll = new Set(roll.map((pupil) => `${pupil.class_code}|${streamOf(pupil.stream)}|${operationalCampus(pupil.campus)}`));
-    const usable = open.filter((paper) => onRoll.has(`${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}`));
-    if (!usable.length) return new Response("None of the chosen classes have pupils on roll.", { status: 400 });
+    const wantTerm = multi && includeTermSheets;
+    const usable = open.filter((paper) => {
+      if (!onRoll.has(`${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}`)) return false;
+      if (isCocurricularSubject(subjectMeta.get(paper.subject_id)?.kind)) {
+        if (!wantTerm) return false;
+        const subject = catalogue.find((row) => row.id === paper.subject_id);
+        if (!subject || !subjectFits(subject, paper.class_code)) return false;
+      }
+      return true;
+    });
+    if (!usable.length) return new Response("None of the chosen classes have open academic markbooks with pupils on roll.", { status: 400 });
     const pupilIds = [...new Set(roll.map((pupil) => pupil.id))];
     const conductByStudent = new Map<string, string | null>();
     const clubsByStudent = new Map<string, string | null>();
-    for (let index = 0; index < pupilIds.length; index += 200) {
-      const slice = pupilIds.slice(index, index + 200);
-      let { data, error } = await auth.supabase
-        .from("report_cards")
-        .select("student_id, conduct, clubs")
-        .eq("term_id", termId)
-        .in("student_id", slice);
-      if (error && /clubs|42703|schema cache/i.test(error.message)) {
-        const fallback = await auth.supabase
+    const cardPupils = new Set<string>();
+    if (wantTerm) {
+      for (let index = 0; index < pupilIds.length; index += 200) {
+        const slice = pupilIds.slice(index, index + 200);
+        let { data, error } = await auth.supabase
           .from("report_cards")
-          .select("student_id, conduct")
+          .select("student_id, conduct, clubs")
           .eq("term_id", termId)
           .in("student_id", slice);
-        data = (fallback.data || []).map((row) => ({ ...row, clubs: null }));
-        error = fallback.error;
+        if (error && /clubs|42703|schema cache/i.test(error.message)) {
+          const fallback = await auth.supabase
+            .from("report_cards")
+            .select("student_id, conduct")
+            .eq("term_id", termId)
+            .in("student_id", slice);
+          data = (fallback.data || []).map((row) => ({ ...row, clubs: null }));
+          error = fallback.error;
+        }
+        if (error) return new Response("The term behavior ratings could not be loaded.", { status: 500 });
+        for (const card of data || []) {
+          const sid = String(card.student_id);
+          cardPupils.add(sid);
+          conductByStudent.set(sid, card.conduct as string | null);
+          clubsByStudent.set(sid, normalizeClubsList(card.clubs as string | null));
+        }
       }
-      if (error) return new Response("The term behavior ratings could not be loaded.", { status: 500 });
-      for (const card of data || []) {
-        const sid = String(card.student_id);
-        conductByStudent.set(sid, card.conduct as string | null);
-        clubsByStudent.set(sid, normalizeClubsList(card.clubs as string | null));
-      }
-    }
-    const missingClubs = pupilIds.filter((id) => !clubsByStudent.get(id));
-    if (missingClubs.length) {
-      const activeClubs = await loadActiveClubsByStudent(auth.supabase, missingClubs);
-      for (const [sid, list] of activeClubs) {
-        if (list.length) clubsByStudent.set(sid, list.join(", "));
+      try {
+        const stored = await loadTermDisciplineMap(auth.supabase, termId, pupilIds);
+        for (const [sid, row] of stored) {
+          if (cardPupils.has(sid)) continue;
+          if (row.conduct) conductByStudent.set(sid, row.conduct);
+          if (row.clubs) clubsByStudent.set(sid, row.clubs);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        if (!disciplineSchemaMissing(message)) return new Response("The term behavior ratings could not be loaded.", { status: 500 });
       }
     }
     let activityCommentMap = new Map<string, string>();
-    try {
-      activityCommentMap = await primaryActivityCommentMapForTerm(auth.supabase, termId, pupilIds);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (!/primary_activity_comments|schema cache|does not exist/i.test(message)) {
-        return new Response("The Other subject comments could not be loaded.", { status: 500 });
+    if (wantTerm) {
+      try {
+        activityCommentMap = await primaryActivityCommentMapForTerm(auth.supabase, termId, pupilIds);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        if (!/primary_activity_comments|schema cache|does not exist/i.test(message)) {
+          return new Response("The Other subject comments could not be loaded.", { status: 500 });
+        }
       }
     }
     const activityComments = [...activityCommentMap.entries()].flatMap(([key, comment]) => {
@@ -649,6 +1016,8 @@ export async function prepareMarksWorkbookResponse(
       heldOn: shortDay(first.held_on),
       heldOnIso: first.held_on || "",
       preparedOn: longDay(kampalaToday()),
+      mode: combined ? "multi" : "assessment",
+      includeTermSheets: combined ? includeTermSheets : false,
       papers: bookPapers,
       pupils: roll.map((pupil) => ({
         id: pupil.id,

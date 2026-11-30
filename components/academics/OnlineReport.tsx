@@ -6,7 +6,7 @@ import {
   type SheetCard,
   type SheetSkillLine,
 } from "@/components/academics/ReportSheet";
-import { classLabel, DEFAULT_GRADE_SCALE, formatShare } from "@/lib/academics";
+import { classLabel, DEFAULT_GRADE_SCALE, formatShare, roundReportMark } from "@/lib/academics";
 import {
   nurseryAgeLabel,
   nurseryDomainImagePath,
@@ -27,7 +27,8 @@ function monogram(name: string) {
 }
 
 function toneClass(grade: string | null | undefined, score: number | null | undefined) {
-  const tone = gradeTone(grade) || (score == null ? "" : score >= 75 ? "high" : score >= 50 ? "mid" : "low");
+  const value = roundReportMark(score);
+  const tone = gradeTone(grade) || (value == null ? "" : value >= 75 ? "high" : value >= 50 ? "mid" : "low");
   return tone ? `is-${tone}` : "";
 }
 
@@ -40,7 +41,7 @@ function attendanceLabel(present: number | null, opened: number | null) {
 function activityPercent(row: SheetActivity) {
   if (row.score == null) return null;
   const max = row.max_score && row.max_score > 0 ? row.max_score : 100;
-  return Math.round((row.score / max) * 1000) / 10;
+  return roundReportMark((row.score / max) * 100);
 }
 
 function groupSkillLines(lines: SheetSkillLine[]) {

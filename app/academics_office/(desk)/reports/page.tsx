@@ -5,6 +5,7 @@ import { openAcademics } from "@/lib/academics-access";
 import { loadTermReportSittings } from "@/lib/academics-reports";
 import { loadRoll } from "@/lib/academics-roll";
 import { CAMPUS_OPTIONS, operationalCampus } from "@/lib/campuses";
+import { loadTermReportDefaults, type ReportGenerationDefault } from "@/lib/report-generation-defaults";
 
 export const metadata = { title: "Report cards" };
 
@@ -24,7 +25,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const termPack = await loadCurrentTerm(supabase);
   if (termPack.error) return <AcademicsGate title="Report cards" state={{ notice: "schema", message: termPack.error }} />;
   const term = termPack.term;
-  const [pupils, cardsQuery, sittingsPack] = await Promise.all([
+  const [pupils, cardsQuery, sittingsPack, defaultsByCampus] = await Promise.all([
     loadRoll(supabase, user.id, undefined, office ? campuses : undefined),
     term
       ? supabase.from("report_cards").select("id, student_id, status, class_code, stream, campus, overall_score, report_title").eq("term_id", term.id)
@@ -37,6 +38,9 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             error: error instanceof Error ? error.message : "Assessments could not be loaded.",
           }))
       : Promise.resolve({ sittingsByClass: {}, error: null as string | null }),
+    term
+      ? loadTermReportDefaults(supabase, term.id).catch(() => ({} as Record<string, ReportGenerationDefault>))
+      : Promise.resolve({} as Record<string, ReportGenerationDefault>),
   ]);
   if (sittingsPack.error) {
     return <AcademicsGate title="Report cards" state={{ notice: "schema", message: sittingsPack.error }} />;
@@ -61,6 +65,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       groups={groupPupils(campusPupils)}
       cards={cards}
       sittingsByClass={sittingsPack.sittingsByClass}
+      defaultsByCampus={defaultsByCampus}
       campusOptions={campusOptions}
       selectedCampus={selectedCampus}
     />

@@ -1,4 +1,5 @@
 import { mapSubject, num, streamOf, subjectFits } from "@/lib/academics";
+import { operationalCampus } from "@/lib/campuses";
 import { isCocurricularSubject } from "@/lib/subject-kind";
 import { fetchAll } from "@/lib/students";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -6,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 type PaperRow = {
   id: string;
   class_code: string;
+  campus?: string | null;
   stream: string | null;
   subject_id: string;
   name: string;
@@ -34,7 +36,7 @@ export async function ensureOtherMarkbooks(
     fetchAll<PaperRow>((from, to) =>
       supabase
         .from("assessments")
-        .select("id, class_code, stream, subject_id, name, kind, max_score, weight, held_on, status")
+        .select("id, class_code, campus, stream, subject_id, name, kind, max_score, weight, held_on, status")
         .eq("term_id", termId)
         .order("id")
         .range(from, to),
@@ -50,13 +52,13 @@ export async function ensureOtherMarkbooks(
   }
 
   const taken = new Set(
-    papers.map((paper) => `${paper.class_code}|${streamOf(paper.stream)}|${paper.subject_id}|${sittingKey(paper)}`),
+    papers.map((paper) => `${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}|${paper.subject_id}|${sittingKey(paper)}`),
   );
 
-  /** One template paper per sitting × class × stream (for weight / max / date). */
+  /** One template paper per sitting × class × stream × campus (for weight / max / date). */
   const templates = new Map<string, PaperRow>();
   for (const paper of papers) {
-    const key = `${sittingKey(paper)}|${paper.class_code}|${streamOf(paper.stream)}`;
+    const key = `${sittingKey(paper)}|${paper.class_code}|${streamOf(paper.stream)}|${operationalCampus(paper.campus)}`;
     if (!templates.has(key)) templates.set(key, paper);
   }
 
@@ -64,12 +66,14 @@ export async function ensureOtherMarkbooks(
   for (const template of templates.values()) {
     for (const subject of otherSubjects) {
       if (!subjectFits(subject, template.class_code)) continue;
-      const key = `${template.class_code}|${streamOf(template.stream)}|${subject.id}|${sittingKey(template)}`;
+      const campus = operationalCampus(template.campus);
+      const key = `${template.class_code}|${streamOf(template.stream)}|${campus}|${subject.id}|${sittingKey(template)}`;
       if (taken.has(key)) continue;
       taken.add(key);
       fresh.push({
         term_id: termId,
         class_code: template.class_code,
+        campus,
         stream: streamOf(template.stream),
         subject_id: subject.id,
         name: template.name,

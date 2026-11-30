@@ -3,6 +3,7 @@ import { buildPerformanceProfile } from "./analyse";
 import { classifyPercentage, DEFAULT_SETTINGS } from "./bands";
 import { defaultCommentConfig } from "./defaults";
 import { generateCommentsForReport } from "./generate";
+import { SUBJECT_TEACHER_COMMENTS } from "./subject-teacher-comments";
 import { buildSamplePreview } from "./preview";
 import { learnerFirstName } from "./names";
 import type { ReportInput } from "./types";
@@ -119,8 +120,7 @@ describe("analysis", () => {
 describe("generateCommentsForReport", () => {
   const config = defaultCommentConfig();
 
-  it("assigns a unique two-word teacher's comment for every mark from 1 to 100", () => {
-    const seen = new Set<string>();
+  it("gives every mark from 1 to 100 a short teacher's comment from its band", () => {
     for (let mark = 1; mark <= 100; mark++) {
       const result = generateCommentsForReport(
         sampleInput({
@@ -140,12 +140,31 @@ describe("generateCommentsForReport", () => {
         config,
       );
       const subject = result.units.find((unit) => unit.commentType === "subject_teacher" && unit.text);
+      const band = classifyPercentage(mark, DEFAULT_SETTINGS.academic_bands)!;
       expect(subject?.text).toBeTruthy();
-      expect(countWords(subject!.text!)).toBe(2);
-      expect(subject!.explanation).toContain(`score_${mark}`);
-      seen.add(subject!.text!);
+      expect(countWords(subject!.text!)).toBeGreaterThanOrEqual(1);
+      expect(countWords(subject!.text!)).toBeLessThanOrEqual(2);
+      expect(SUBJECT_TEACHER_COMMENTS[band as keyof typeof SUBJECT_TEACHER_COMMENTS]).toContain(subject!.text);
     }
-    expect(seen.size).toBe(100);
+  });
+
+  it("uses plain band remarks such as Excellent, Very good, Good work, Fair progress and Outstanding", () => {
+    const pick = (mark: number) =>
+      generateCommentsForReport(
+        sampleInput({
+          subjects: [{ subjectId: "math", subjectName: "Mathematics", score: mark, maxScore: 100, percent: mark, status: "assessed", sortOrder: 1 }],
+          activities: [1, 2, 3, 4].map((slot) => ({ slot, activityName: null, level: null })),
+        }),
+        defaultCommentConfig(),
+      ).units.find((unit) => unit.commentType === "subject_teacher" && unit.text)?.text;
+    expect(SUBJECT_TEACHER_COMMENTS.excellent).toEqual(expect.arrayContaining(["Excellent", "Outstanding"]));
+    expect(SUBJECT_TEACHER_COMMENTS.very_good).toContain("Very good");
+    expect(SUBJECT_TEACHER_COMMENTS.good).toContain("Good work");
+    expect(SUBJECT_TEACHER_COMMENTS.fair).toContain("Fair progress");
+    expect(SUBJECT_TEACHER_COMMENTS.needs_improvement).toContain("Needs improvement");
+    expect(pick(92)).toBeTruthy();
+    expect(SUBJECT_TEACHER_COMMENTS.excellent).toContain(pick(92));
+    expect(SUBJECT_TEACHER_COMMENTS.weak).toContain(pick(12));
   });
 
   it("gives different teacher's comments when two subjects share the same total", () => {
@@ -164,18 +183,15 @@ describe("generateCommentsForReport", () => {
     expect(subjects).toHaveLength(3);
     const texts = subjects.map((unit) => unit.text!);
     expect(new Set(texts).size).toBe(3);
-    for (const text of texts) expect(countWords(text)).toBe(2);
-    expect(subjects[0].explanation).toContain("score_85");
-    expect(subjects[1].explanation).toMatch(/avoided duplicate/);
-    expect(subjects[2].explanation).toMatch(/avoided duplicate/);
+    for (const text of texts) expect(SUBJECT_TEACHER_COMMENTS.excellent).toContain(text);
   });
 
-  it("produces two-word subject comments and first-name co-curricular", () => {
+  it("produces short subject comments and first-name co-curricular", () => {
     const result = generateCommentsForReport(sampleInput(), config);
     const subjects = result.units.filter((unit) => unit.commentType === "subject_teacher" && unit.text);
     expect(subjects.length).toBe(3);
     for (const unit of subjects) {
-      expect(countWords(unit.text!)).toBe(2);
+      expect(countWords(unit.text!)).toBeLessThanOrEqual(2);
       expect(unit.validation.ok).toBe(true);
     }
     const coco = result.units.find((unit) => unit.commentType === "cocurricular" && !unit.activitySlot);

@@ -15,6 +15,7 @@ import {
   num,
   planAssessmentSets,
   ranks,
+  roundReportMark,
   setsFromParts,
   streamOf,
   subjectAggregate,
@@ -37,6 +38,7 @@ import {
   primaryClassCommentMapForTerm,
   primarySubjectCommentMapForTerm,
 } from "@/lib/primary-report-comments";
+import { disciplineForNewCard, disciplineSchemaMissing, loadTermDisciplineMap } from "@/lib/term-discipline";
 import {
   groupSkillsByDomain,
   loadDivisionCatalogue,
@@ -82,6 +84,7 @@ type ExistingCard = {
   class_teacher_comment: string | null;
   head_comment: string | null;
   conduct: string | null;
+  clubs?: string | null;
 };
 
 type ExistingLine = { report_card_id: string; subject_id: string; teacher_comment: string | null };
@@ -286,7 +289,7 @@ async function prepareNurseryDsbaReports(
     teacherQuery.maybeSingle(),
     supabase
       .from("report_cards")
-      .select("id, student_id, status, class_teacher_comment, head_comment, conduct")
+      .select("id, student_id, status, class_teacher_comment, head_comment, conduct, clubs")
       .eq("term_id", input.termId)
       .eq("class_code", input.classCode)
       .eq("stream", stream),
@@ -296,7 +299,17 @@ async function prepareNurseryDsbaReports(
 
   if ("error" in catalogue) throw new Error(catalogue.error);
   if (teacher.error) throw new Error(teacher.error.message);
-  if (cards.error) throw new Error(cards.error.message);
+  let cardRows = cards.data;
+  if (cards.error && /clubs|42703|schema cache/i.test(cards.error.message)) {
+    const again = await supabase
+      .from("report_cards")
+      .select("id, student_id, status, class_teacher_comment, head_comment, conduct")
+      .eq("term_id", input.termId)
+      .eq("class_code", input.classCode)
+      .eq("stream", stream);
+    if (again.error) throw new Error(again.error.message);
+    cardRows = (again.data || []).map((row) => ({ ...row, clubs: null }));
+  } else if (cards.error) throw new Error(cards.error.message);
   if (nurseryAssessments.error) throw new Error(nurseryAssessments.error.message);
 
   const roster = pupils.filter(
@@ -328,7 +341,7 @@ async function prepareNurseryDsbaReports(
 
   const pupilIds = roster.map((pupil) => pupil.id);
   const rosterIds = new Set(pupilIds);
-  const relevantCards = ((cards.data || []) as ExistingCard[]).filter((card) => rosterIds.has(card.student_id));
+  const relevantCards = ((cardRows || []) as ExistingCard[]).filter((card) => rosterIds.has(card.student_id));
 
   const [ratingRows, attendanceRows] = await Promise.all([
     fetchAll<{ student_id: string; skill_id: string; progress_code_id: string | null; numeric_value: number | null }>((from, to) =>
@@ -368,7 +381,7 @@ async function prepareNurseryDsbaReports(
   }
 
   const teacherName = staffName(teacher.data?.teaching_staff);
-  const existing = new Map(((cards.data || []) as ExistingCard[]).map((card) => [card.student_id, card]));
+  const existing = new Map(((cardRows || []) as ExistingCard[]).map((card) => [card.student_id, card]));
   const drafts = roster.filter((pupil) => {
     const prior = existing.get(pupil.id);
     return !(prior && (prior.status === "approved" || prior.status === "published"));
@@ -378,6 +391,11 @@ async function prepareNurseryDsbaReports(
   const legend: ProgressLegendEntry[] = catalogue.legend;
   const now = new Date().toISOString();
   const reportTitle = input.reportTitle !== undefined ? normaliseReportTitle(input.reportTitle) : undefined;
+  const discipline = await loadTermDisciplineMap(supabase, input.termId, drafts.map((pupil) => pupil.id)).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    if (disciplineSchemaMissing(message)) return new Map<string, { conduct: string | null; clubs: string | null }>();
+    throw error;
+  });
   const savedCards = await writeChunks(
     drafts.map((pupil) => ({
       student_id: pupil.id,
@@ -394,6 +412,7 @@ async function prepareNurseryDsbaReports(
       overall_grade: null,
       progress_legend: legend,
       ...(reportTitle !== undefined ? { report_title: reportTitle } : {}),
+      ...disciplineForNewCard(existing.get(pupil.id), discipline.get(pupil.id)),
       updated_at: now,
     })),
     async (slice) => {
@@ -563,7 +582,7 @@ export async function prepareClassReports(
     teacherQuery.maybeSingle(),
     supabase
       .from("report_cards")
-      .select("id, student_id, status, class_teacher_comment, head_comment, conduct")
+      .select("id, student_id, status, class_teacher_comment, head_comment, conduct, clubs")
       .eq("term_id", input.termId)
       .eq("class_code", input.classCode)
       .eq("stream", stream),
@@ -573,7 +592,17 @@ export async function prepareClassReports(
   if (bands.error) throw new Error(bands.error.message);
   if (assessments.error) throw new Error(assessments.error.message);
   if (teacher.error) throw new Error(teacher.error.message);
-  if (cards.error) throw new Error(cards.error.message);
+  let cardRows = cards.data;
+  if (cards.error && /clubs|42703|schema cache/i.test(cards.error.message)) {
+    const again = await supabase
+      .from("report_cards")
+      .select("id, student_id, status, class_teacher_comment, head_comment, conduct")
+      .eq("term_id", input.termId)
+      .eq("class_code", input.classCode)
+      .eq("stream", stream);
+    if (again.error) throw new Error(again.error.message);
+    cardRows = (again.data || []).map((row) => ({ ...row, clubs: null }));
+  } else if (cards.error) throw new Error(cards.error.message);
 
   const roster = pupils.filter(
     (pupil) =>
@@ -613,7 +642,7 @@ export async function prepareClassReports(
   const paperIds = papers.map((paper) => paper.id);
   const pupilIds = roster.map((pupil) => pupil.id);
   const rosterIds = new Set(roster.map((pupil) => pupil.id));
-  const relevantCards = ((cards.data || []) as ExistingCard[]).filter((card) => rosterIds.has(card.student_id));
+  const relevantCards = ((cardRows || []) as ExistingCard[]).filter((card) => rosterIds.has(card.student_id));
   const [scoreRows, attendanceRows, lineRows] = await Promise.all([
     paperIds.length
       ? fetchAll<Score>((from, to) =>
@@ -673,7 +702,7 @@ export async function prepareClassReports(
     papersBySubject.set(paper.subject_id, list);
   }
   const teacherName = staffName(teacher.data?.teaching_staff);
-  const existing = new Map(((cards.data || []) as ExistingCard[]).map((card) => [card.student_id, card]));
+  const existing = new Map(((cardRows || []) as ExistingCard[]).map((card) => [card.student_id, card]));
   const comments = new Map(lineRows.map((line) => [`${line.report_card_id}:${line.subject_id}`, line.teacher_comment]));
   const storedSubjectComments = await primarySubjectCommentMapForTerm(supabase, input.termId, pupilIds).catch(
     () => new Map<string, string>(),
@@ -691,13 +720,13 @@ export async function prepareClassReports(
       const parts = plan.flatMap((set) => {
         const sitting = mine.filter((paper) => assessmentSetKey(paper.kind, paper.name) === set.key);
         if (!sitting.length) return [];
-        const score = weightedPercent(sitting.map((paper) => {
+        const score = roundReportMark(weightedPercent(sitting.map((paper) => {
           const mark = scores.get(`${paper.id}:${pupil.id}`);
           return { score: mark?.score ?? null, max: paper.max_score, weight: 1, missed: mark?.missed ?? false };
-        }));
+        })));
         return [{ key: set.key, label: set.label, report_header: set.report_header ?? null, share: set.share, score, sort: set.sort, weight: set.weight }];
       });
-      const percent = weightedPercent(parts.map((part) => ({ score: part.score, max: 100, weight: part.weight, missed: false })));
+      const percent = roundReportMark(weightedPercent(parts.map((part) => ({ score: part.score, max: 100, weight: part.weight, missed: false }))));
       const grade = gradeFor(bandRows, markSection, percent);
       return { subject, percent, grade, parts };
     }).filter((line): line is { subject: SubjectRow; percent: number | null; grade: BandRow | null; parts: { key: string; label: string; report_header: string | null; share: number; score: number | null; sort: number; weight: number }[] } => Boolean(line));
@@ -705,7 +734,7 @@ export async function prepareClassReports(
     const present = presentByPupil.get(pupil.id) || 0;
     const scored = lines.filter((line) => line.percent !== null);
     const overall = scored.length
-      ? Math.round((scored.reduce((sum, line) => sum + (line.percent ?? 0), 0) / scored.length) * 10) / 10
+      ? roundReportMark(scored.reduce((sum, line) => sum + (line.percent ?? 0), 0) / scored.length)
       : null;
     const aggregate = section === "primary"
       ? subjectAggregate(lines.map((line) => line.grade?.points ?? null))
@@ -738,6 +767,11 @@ export async function prepareClassReports(
 
   const now = new Date().toISOString();
   const reportTitle = input.reportTitle !== undefined ? normaliseReportTitle(input.reportTitle) : undefined;
+  const discipline = await loadTermDisciplineMap(supabase, input.termId, drafts.map((row) => row.pupil.id)).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    if (disciplineSchemaMissing(message)) return new Map<string, { conduct: string | null; clubs: string | null }>();
+    throw error;
+  });
   const savedCards = await writeChunks(
     drafts.map((row) => ({
       student_id: row.pupil.id,
@@ -753,6 +787,7 @@ export async function prepareClassReports(
       overall_aggregate: row.aggregate,
       overall_grade: row.overallGrade,
       ...(reportTitle !== undefined ? { report_title: reportTitle } : {}),
+      ...disciplineForNewCard(existing.get(row.pupil.id), discipline.get(row.pupil.id)),
       updated_at: now,
     })),
     async (slice) => {
@@ -862,13 +897,13 @@ export async function prepareClassReports(
         const partsFor = plan.flatMap((set) => {
           const sitting = mine.filter((paper) => assessmentSetKey(paper.kind, paper.name) === set.key);
           if (!sitting.length) return [];
-          const score = weightedPercent(sitting.map((paper) => {
+          const score = roundReportMark(weightedPercent(sitting.map((paper) => {
             const mark = scores.get(`${paper.id}:${row.pupil.id}`);
             return { score: mark?.score ?? null, max: paper.max_score, weight: 1, missed: mark?.missed ?? false };
-          }));
+          })));
           return [{ score, weight: set.weight }];
         });
-        const percent = weightedPercent(partsFor.map((part) => ({ score: part.score, max: 100, weight: part.weight, missed: false })));
+        const percent = roundReportMark(weightedPercent(partsFor.map((part) => ({ score: part.score, max: 100, weight: part.weight, missed: false }))));
         const level = levelFromBand(classifyPercentage(percent, DEFAULT_SETTINGS.academic_bands));
         const taught = subject.default_skills.length
           ? subject.default_skills
@@ -1222,15 +1257,27 @@ export async function loadSubjectInitials(
   input: { termId: string; classCode: string; stream: string },
 ) {
   const marks = new Map<string, string>();
-  const { data, error } = await supabase
-    .from("subject_teachers")
-    .select("subject_id, teaching_staff(full_name, initials)")
-    .eq("term_id", input.termId)
-    .eq("class_code", input.classCode)
-    .eq("stream", input.stream);
-  if (error || !data) return marks;
-  for (const row of data) {
-    const mark = staffInitials(row.teaching_staff);
+  const read = (columns: string) =>
+    supabase
+      .from("subject_teachers")
+      .select(columns)
+      .eq("term_id", input.termId)
+      .eq("class_code", input.classCode)
+      .eq("stream", input.stream);
+  type Row = { subject_id?: string | null; initials?: string | null; teaching_staff?: unknown };
+  let rows: Row[] | null = null;
+  const withTyped = await read("subject_id, initials, teaching_staff(full_name, initials)");
+  if (!withTyped.error && withTyped.data) {
+    rows = withTyped.data as unknown as Row[];
+  } else {
+    // subject_teachers.initials arrives with 0102; keep cards working before it is applied.
+    const legacy = await read("subject_id, teaching_staff(full_name, initials)");
+    if (legacy.error || !legacy.data) return marks;
+    rows = legacy.data as unknown as Row[];
+  }
+  for (const row of rows) {
+    const typed = typeof row.initials === "string" ? row.initials.replace(/[^A-Za-z]/g, "").toUpperCase().slice(0, 8) : "";
+    const mark = typed || staffInitials(row.teaching_staff as Parameters<typeof staffInitials>[0]);
     if (mark && row.subject_id) marks.set(String(row.subject_id), mark);
   }
   return marks;

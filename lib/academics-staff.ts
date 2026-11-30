@@ -169,7 +169,7 @@ async function buildStaffDesk(supabase: SupabaseClient, userId: string, campuses
       supabase.from("class_teachers").select("staff_id, class_code, stream, campus, role").eq("term_id", term.id),
     ),
     rowsOf<{ staff_id: string; class_code: string; stream: string; campus: string; subject_id: string; subjects: Named }>(
-      supabase.from("subject_teachers").select("staff_id, class_code, stream, campus, subject_id, subjects(name)").eq("term_id", term.id),
+      supabase.from("subject_teachers").select("staff_id, class_code, stream, campus, subject_id, subjects(name)").eq("term_id", term.id).not("staff_id", "is", null),
     ),
     rowsOf<{ id: string; staff_id: string | null; title: string; status: string; class_code: string; stream: string; campus: string; subject_id: string; subjects: Named; scheme_lessons: Lesson[] | Lesson | null }>(
       supabase.from("schemes").select("id, staff_id, title, status, class_code, stream, campus, subject_id, subjects(name), scheme_lessons(due_on, taught_on)").eq("term_id", term.id),

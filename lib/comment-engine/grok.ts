@@ -6,24 +6,75 @@ import type {
   PerformanceProfile,
   ReportInput,
 } from "./types";
-import { countSentences, countWords } from "./validate";
+import { subjectPercent } from "./bands";
+import { countSentences, countWords, splitSentences } from "./validate";
 
 export const GROK_ENGINE_VERSION = "grok-1.0";
+/** Every unit written by Grok starts its explanation with this text (see isGrokUnit). */
+export const GROK_EXPLANATION_PREFIX = "Generated with Grok AI";
 
 const DEFAULT_GROK_URL = "https://api.x.ai/v1/chat/completions";
 const DEFAULT_GROK_MODEL = "grok-3-mini";
-const BATCH_SIZE = 6;
+const BATCH_SIZE = 4;
 const CONCURRENCY = 3;
 const REQUEST_TIMEOUT_MS = 25_000;
+/** First request, then two retries. The last retry asks for one learner at a time. */
+const MAX_ATTEMPTS = 3;
 
 export type GrokCommentPair = {
   classTeacher: string | null;
   principal: string | null;
+  /** Overall co-curricular comment for the report card (primary learners with activities). */
+  cocurricular?: string | null;
+  /** One comment per co-curricular activity row, keyed by activity slot. */
+  activities?: Record<number, string>;
 };
 
 export type GrokLearnerRequest = {
   input: ReportInput;
   profile: PerformanceProfile;
+  /** "activities" asks only for the co-curricular comments (the card's other remarks are kept). */
+  scope?: "full" | "activities";
+};
+
+export type GrokActivityTarget = {
+  slot: number;
+  name: string;
+  percent: number | null;
+  level: string | null;
+  acquiredSkills: string[];
+  missingSkills: string[];
+};
+
+/** The named co-curricular activities that need an AI comment. Nursery learners have none. */
+export function grokActivityTargets(input: ReportInput): GrokActivityTarget[] {
+  if (input.nursery) return [];
+  const targets: GrokActivityTarget[] = [];
+  for (const activity of input.activities || []) {
+    const name = activity.activityName?.trim();
+    if (!name || !Number.isInteger(activity.slot) || activity.slot < 1) continue;
+    const percent = subjectPercent(activity.score ?? null, activity.maxScore ?? null);
+    const skills = activity.skills || [];
+    targets.push({
+      slot: activity.slot,
+      name,
+      percent: percent == null ? null : Math.round(percent),
+      level: activity.level || null,
+      acquiredSkills: skills.filter((skill) => skill.acquired).map((skill) => skill.label.trim()).filter(Boolean).slice(0, 6),
+      missingSkills: skills.filter((skill) => !skill.acquired).map((skill) => skill.label.trim()).filter(Boolean).slice(0, 4),
+    });
+  }
+  return targets;
+}
+
+export function isGrokUnit(unit: GeneratedUnit | null | undefined) {
+  return Boolean(unit?.explanation?.startsWith(GROK_EXPLANATION_PREFIX));
+}
+
+export type GrokBatchResult = {
+  comments: Map<string, GrokCommentPair>;
+  /** True only when no API key is set, or every request failed before Grok could answer. */
+  offline: boolean;
 };
 
 export function grokApiKey(): string | null {
@@ -120,6 +171,8 @@ export function buildLearnerPromptPayload(item: GrokLearnerRequest) {
     strongestSubjects: profile.strongestSubjects.map((s) => s.subjectName),
     focusSubjects: profile.weakestSubjects.map((s) => s.subjectName),
     cocurricularActivities: profile.assessedActivities.map((a) => a.activityName),
+    activities: grokActivityTargets(input),
+    only: item.scope === "activities" ? "cocurricular" : undefined,
     conduct,
     clubs,
     promotion,
@@ -132,7 +185,7 @@ Write in warm, natural, simple everyday English that parents can easily read and
 Avoid robotic phrasing, clichés, stiff jargon, exclamation marks, or repeating the same opening across different learners in the batch.
 Always use the learner's exact firstName and match their pronouns accurately. Never guess gender if not specified.
 
-For EACH learner in the input JSON array, produce two fields:
+For EACH learner in the input JSON array, produce these fields (the co-curricular fields only when the learner has activities):
 1. "classTeacher" (Class Teacher's comment):
    - 2 to 3 short, natural sentences (about 25 to 45 words total, up to 55 when "promotion" is provided) so it fits cleanly in a 3-line report box.
    - Cover academic performance first (for Primary: overall progress, naturally naming 1-2 strong subjects and 1-2 subjects to work on if any; for Nursery: developmental progress across domains and a gentle next step).
@@ -147,6 +200,18 @@ For EACH learner in the input JSON array, produce two fields:
    - 1 to 2 short, warm, encouraging sentences (about 10 to 22 words total) so it fits cleanly in a 2-line report box.
    - Give a concise, supportive head-of-school remark reflecting the learner's overall term and encouraging them for next term.
    - Do not repeat the Class Teacher's sentences or wording.
+3. "activities" (ONLY when the learner's "activities" array is not empty; otherwise return an empty array):
+   - One object per entry of the learner's "activities": {"slot": <exact slot number from the input>, "comment": "<comment>"}.
+   - Each comment is exactly ONE sentence of 14 to 24 words about that single activity, using the learner's firstName.
+   - Say how the term went in that activity, guided by "percent": 80 or more is outstanding, 70 to 79 very good, 60 to 69 good, 50 to 59 fair, 40 to 49 needs closer support, below 40 needs patient help. When "percent" is null, describe participation only and do not rate it. Never write the percent number itself.
+   - Name at most two items from "acquiredSkills" as skills the learner showed or developed. Never invent skills.
+   - End with one forward-looking recommendation for next term. When "missingSkills" is not empty, make it about practising one of them.
+   - Vary the opening and wording between the activities of the same learner.
+4. "cocurricular" (ONLY when the learner's "activities" array is not empty; otherwise return an empty string):
+   - 1 to 2 sentences, about 18 to 35 words, summing up the learner's overall co-curricular term across the activities and naming one or two of them.
+   - Do not copy the single-activity sentences word for word.
+
+When a learner has "only": "cocurricular", return empty strings for "classTeacher" and "principal" and write only "activities" and "cocurricular".
 
 Return STRICT JSON matching this exact shape and nothing else:
 {
@@ -154,7 +219,9 @@ Return STRICT JSON matching this exact shape and nothing else:
     {
       "reportId": "<exact reportId from input>",
       "classTeacher": "<comment>",
-      "principal": "<comment>"
+      "principal": "<comment>",
+      "cocurricular": "<comment or empty string>",
+      "activities": [{ "slot": 1, "comment": "<comment>" }]
     }
   ]
 }`;
@@ -172,10 +239,19 @@ export function sanitizeGrokComment(
     .trim();
   if (!text) return null;
   if (!/[.!?]$/.test(text)) text = `${text}.`;
-  const words = countWords(text);
-  if (words < limits.minWords || words > limits.maxWords) return null;
-  if (text.length > limits.maxChars) return null;
-  return text;
+  if (countWords(text) < limits.minWords) return null;
+  if (countWords(text) <= limits.maxWords && text.length <= limits.maxChars) return text;
+
+  const kept: string[] = [];
+  for (const sentence of splitSentences(text)) {
+    const candidate = [...kept, sentence].join(" ");
+    if (countWords(candidate) > limits.maxWords || candidate.length > limits.maxChars) break;
+    kept.push(sentence);
+  }
+  const fitted = kept.join(" ").trim();
+  if (!fitted || countWords(fitted) < limits.minWords) return null;
+  if (countWords(fitted) > limits.maxWords || fitted.length > limits.maxChars) return null;
+  return fitted;
 }
 
 export function parseGrokBatchResponse(content: string): Map<string, GrokCommentPair> {
@@ -213,21 +289,77 @@ export function parseGrokBatchResponse(content: string): Map<string, GrokComment
       maxWords: 40,
       maxChars: 220,
     });
-    if (classTeacher || principal) {
-      out.set(reportId, { classTeacher, principal });
+    const cocurricular = sanitizeGrokComment(record.cocurricular, {
+      minWords: 8,
+      maxWords: 55,
+      maxChars: 360,
+    });
+    const activities: Record<number, string> = {};
+    if (Array.isArray(record.activities)) {
+      for (const entry of record.activities) {
+        if (!entry || typeof entry !== "object") continue;
+        const item = entry as Record<string, unknown>;
+        const slot = Number(item.slot);
+        if (!Number.isInteger(slot) || slot < 1) continue;
+        const comment = sanitizeGrokComment(item.comment, { minWords: 6, maxWords: 36, maxChars: 280 });
+        if (comment) activities[slot] = comment;
+      }
+    }
+    const hasActivities = Object.keys(activities).length > 0;
+    if (classTeacher || principal || cocurricular || hasActivities) {
+      out.set(reportId, {
+        classTeacher,
+        principal,
+        ...(cocurricular ? { cocurricular } : {}),
+        ...(hasActivities ? { activities } : {}),
+      });
     }
   }
   return out;
+}
+
+type GrokCall = {
+  /** True when Grok answered. Network errors, timeouts, 429, and 5xx do not count. */
+  reached: boolean;
+  comments: Map<string, GrokCommentPair>;
+};
+
+/** A learner is done once every comment asked for (remarks, activity rows and the summary) came back. */
+function pairComplete(pair: GrokCommentPair | undefined, item: GrokLearnerRequest) {
+  if (!pair) return false;
+  if (item.scope !== "activities" && !(pair.classTeacher && pair.principal)) return false;
+  const targets = grokActivityTargets(item.input);
+  if (!targets.length) return true;
+  return Boolean(pair.cocurricular) && targets.every((target) => Boolean(pair.activities?.[target.slot]));
+}
+
+function absorbComments(into: Map<string, GrokCommentPair>, incoming: Map<string, GrokCommentPair>) {
+  for (const [id, pair] of incoming) {
+    const prev = into.get(id);
+    const activities = { ...(prev?.activities || {}), ...(pair.activities || {}) };
+    const cocurricular = pair.cocurricular || prev?.cocurricular || null;
+    into.set(id, {
+      classTeacher: pair.classTeacher || prev?.classTeacher || null,
+      principal: pair.principal || prev?.principal || null,
+      ...(cocurricular ? { cocurricular } : {}),
+      ...(Object.keys(activities).length ? { activities } : {}),
+    });
+  }
+}
+
+function waitingLearners(items: GrokLearnerRequest[], comments: Map<string, GrokCommentPair>) {
+  return items.filter((item) => !pairComplete(comments.get(item.input.reportId), item));
 }
 
 async function callGrokBatch(
   items: GrokLearnerRequest[],
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<Map<string, GrokCommentPair>> {
+): Promise<GrokCall> {
   const payloads = items.map(buildLearnerPromptPayload);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const empty: GrokCall = { reached: false, comments: new Map() };
 
   try {
     const response = await fetchImpl(grokEndpoint(), {
@@ -254,38 +386,37 @@ async function callGrokBatch(
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
       console.warn(`[comment-engine/grok] API ${response.status}: ${detail.slice(0, 200)}`);
-      return new Map();
+      const down = response.status === 429 || response.status >= 500;
+      return { reached: !down, comments: new Map() };
     }
 
     const body = (await response.json()) as {
       choices?: { message?: { content?: string | null } }[];
     };
     const content = body.choices?.[0]?.message?.content;
-    if (!content) return new Map();
-    return parseGrokBatchResponse(content);
+    if (!content) return { reached: true, comments: new Map() };
+    return { reached: true, comments: parseGrokBatchResponse(content) };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`[comment-engine/grok] request failed: ${message}`);
-    return new Map();
+    return empty;
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Generate natural Class Teacher & Principal comments via xAI/Grok in small batches. */
-export async function generateGrokCommentsBatch(
+async function runBatches(
   items: GrokLearnerRequest[],
-  options: { fetchImpl?: typeof fetch; apiKey?: string | null } = {},
-): Promise<Map<string, GrokCommentPair>> {
-  const result = new Map<string, GrokCommentPair>();
-  const key = options.apiKey !== undefined ? options.apiKey : grokApiKey();
-  if (!key || !items.length) return result;
-
+  apiKey: string,
+  fetchImpl: typeof fetch,
+  batchSize: number,
+): Promise<GrokCall> {
+  const comments = new Map<string, GrokCommentPair>();
   const batches: GrokLearnerRequest[][] = [];
-  for (let index = 0; index < items.length; index += BATCH_SIZE) {
-    batches.push(items.slice(index, index + BATCH_SIZE));
+  for (let index = 0; index < items.length; index += batchSize) {
+    batches.push(items.slice(index, index + batchSize));
   }
-
+  let reached = false;
   let cursor = 0;
   const workerCount = Math.min(CONCURRENCY, batches.length);
   await Promise.all(
@@ -293,25 +424,51 @@ export async function generateGrokCommentsBatch(
       while (cursor < batches.length) {
         const batch = batches[cursor++];
         if (!batch) break;
-        const partial = await callGrokBatch(batch, key, options.fetchImpl);
-        for (const [id, pair] of partial) result.set(id, pair);
+        const call = await callGrokBatch(batch, apiKey, fetchImpl);
+        if (call.reached) reached = true;
+        absorbComments(comments, call.comments);
       }
     }),
   );
-
-  return result;
+  return { reached, comments };
 }
 
-function makeGrokUnit(commentType: "class_teacher" | "headteacher", text: string): GeneratedUnit {
+/** Generate natural Class Teacher and Principal comments via xAI/Grok in small batches. */
+export async function generateGrokCommentsBatch(
+  items: GrokLearnerRequest[],
+  options: { fetchImpl?: typeof fetch; apiKey?: string | null } = {},
+): Promise<GrokBatchResult> {
+  const comments = new Map<string, GrokCommentPair>();
+  const key = options.apiKey !== undefined ? options.apiKey : grokApiKey();
+  if (!items.length) return { comments, offline: false };
+  if (!key) return { comments, offline: true };
+
+  let reached = false;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const waiting = waitingLearners(items, comments);
+    if (!waiting.length) break;
+    const batchSize = attempt === MAX_ATTEMPTS - 1 ? 1 : BATCH_SIZE;
+    const outcome = await runBatches(waiting, key, fetchImpl, batchSize);
+    if (outcome.reached) reached = true;
+    absorbComments(comments, outcome.comments);
+  }
+
+  return { comments, offline: !reached };
+}
+
+type GrokUnitType = "class_teacher" | "headteacher" | "cocurricular";
+
+function makeGrokUnit(commentType: GrokUnitType, text: string, activitySlot: number | null = null): GeneratedUnit {
   return {
     commentType,
     subjectId: null,
-    activitySlot: null,
+    activitySlot,
     text,
     status: "draft",
     ruleIds: [],
     templateIds: [],
-    explanation: `Generated with Grok AI (${grokModel()}).`,
+    explanation: `${GROK_EXPLANATION_PREFIX} (${grokModel()}).`,
     validation: {
       ok: true,
       words: countWords(text),
@@ -321,27 +478,29 @@ function makeGrokUnit(commentType: "class_teacher" | "headteacher", text: string
   };
 }
 
-/** Merge Grok-generated Class Teacher and Principal comments into a deterministic GenerationResult. */
+function replaceOrPush(units: GeneratedUnit[], next: GeneratedUnit) {
+  const idx = units.findIndex(
+    (u) => u.commentType === next.commentType && (u.activitySlot ?? null) === (next.activitySlot ?? null),
+  );
+  if (idx >= 0) units[idx] = next;
+  else units.push(next);
+}
+
+/** Merge Grok comments (remarks, co-curricular rows and summary) into a deterministic GenerationResult. */
 export function applyGrokToGenerationResult(
   base: GenerationResult,
   grok: GrokCommentPair | undefined,
 ): GenerationResult {
-  if (!grok || (!grok.classTeacher && !grok.principal)) return base;
+  const slots = Object.entries(grok?.activities || {});
+  if (!grok || (!grok.classTeacher && !grok.principal && !grok.cocurricular && !slots.length)) return base;
 
   const units = [...base.units];
-
-  if (grok.classTeacher) {
-    const nextUnit = makeGrokUnit("class_teacher", grok.classTeacher);
-    const idx = units.findIndex((u) => u.commentType === "class_teacher");
-    if (idx >= 0) units[idx] = nextUnit;
-    else units.push(nextUnit);
-  }
-
-  if (grok.principal) {
-    const nextUnit = makeGrokUnit("headteacher", grok.principal);
-    const idx = units.findIndex((u) => u.commentType === "headteacher");
-    if (idx >= 0) units[idx] = nextUnit;
-    else units.push(nextUnit);
+  if (grok.classTeacher) replaceOrPush(units, makeGrokUnit("class_teacher", grok.classTeacher));
+  if (grok.principal) replaceOrPush(units, makeGrokUnit("headteacher", grok.principal));
+  if (grok.cocurricular) replaceOrPush(units, makeGrokUnit("cocurricular", grok.cocurricular));
+  for (const [slot, text] of slots) {
+    const number = Number(slot);
+    if (Number.isInteger(number) && number >= 1 && text) replaceOrPush(units, makeGrokUnit("cocurricular", text, number));
   }
 
   return {
@@ -350,3 +509,43 @@ export function applyGrokToGenerationResult(
     engineVersion: GROK_ENGINE_VERSION,
   };
 }
+
+function missingGrokUnit(unit: GeneratedUnit): GeneratedUnit {
+  const label =
+    unit.commentType === "class_teacher"
+      ? "Class Teacher"
+      : unit.commentType === "headteacher"
+        ? "Principal"
+        : unit.activitySlot
+          ? `co-curricular activity ${unit.activitySlot}`
+          : "co-curricular";
+  return {
+    ...unit,
+    text: null,
+    status: "failed",
+    templateIds: [],
+    explanation: `Grok did not return a ${label} comment.`,
+    validation: { ok: false, words: 0, sentences: 0, errors: [`Grok did not return a ${label} comment.`] },
+  };
+}
+
+/**
+ * Class Teacher, Principal and co-curricular text come from Grok whenever the API answered.
+ * Template sentences are kept only when Grok is offline.
+ */
+export function resolveReportRemarks(
+  base: GenerationResult,
+  grok: GrokCommentPair | undefined,
+  offline: boolean,
+): GenerationResult {
+  if (offline) return applyGrokToGenerationResult(base, grok);
+  // Co-curricular comments are only AI-owned when the learner has named activities.
+  const hasActivities = base.units.some((unit) => unit.commentType === "cocurricular" && unit.activitySlot);
+  const units = base.units.map((unit) => {
+    if (unit.commentType === "class_teacher" || unit.commentType === "headteacher") return missingGrokUnit(unit);
+    if (unit.commentType === "cocurricular" && hasActivities) return missingGrokUnit(unit);
+    return unit;
+  });
+  return applyGrokToGenerationResult({ ...base, units }, grok);
+}
+

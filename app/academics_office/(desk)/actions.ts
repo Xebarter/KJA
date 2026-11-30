@@ -63,8 +63,17 @@ import {
 } from "@/lib/teacher-portal-login";
 import { formatReportDate, nextTermSlot } from "@/lib/report-closing";
 import { reportSetsFromForm } from "@/lib/report-card-shares";
+import {
+  parseDefaultSets,
+  reportGenerationDefaultsSchemaMissing,
+  roundShare,
+  type ReportDefaultSet,
+  type ReportGenerationDefault,
+} from "@/lib/report-generation-defaults";
+import { normaliseReportTitle } from "@/lib/report-title";
 import { serviceClient } from "@/lib/supabase/service";
 import type { SidebarHit } from "@/lib/sidebar-search";
+import { parseCombinedSitting, sittingKey } from "@/lib/marksheet";
 import { className, everyWord, fetchAll, isClassCode, isUuid, searchNeedle, searchWords, studentSearchFilter } from "@/lib/students";
 import { isSubjectBand, spanForBands } from "@/lib/subject-bands";
 import { notifyStudentParents } from "@/lib/parent-notify";
@@ -539,6 +548,72 @@ async function clearOtherLeadership(
   return null;
 }
 
+/**
+ * Upload, replace or clear a teacher's report signature from a form
+ * (`signature` file, `clear_signature` = "1"). Returns an error message or null.
+ */
+async function applyStaffSignature(
+  supabase: NonNullable<Awaited<ReturnType<typeof gate>>["auth"]>["supabase"],
+  staffId: string,
+  formData: FormData,
+): Promise<string | null> {
+  const clearSignature = formData.get("clear_signature") === "1";
+  const signature = formData.get("signature");
+  const hasFile = signature instanceof File && signature.size > 0;
+
+  if (clearSignature && !hasFile) {
+    const { data: current } = await supabase
+      .from("teaching_staff")
+      .select("signature_path")
+      .eq("id", staffId)
+      .maybeSingle();
+    const oldPath = typeof current?.signature_path === "string" ? current.signature_path : "";
+    const { error: clearError } = await supabase
+      .from("teaching_staff")
+      .update({ signature_path: null })
+      .eq("id", staffId);
+    if (clearError) {
+      return /signature_path|schema cache|does not exist/i.test(clearError.message)
+        ? "Run supabase/0092_teacher_signatures.sql in Supabase to turn on class teacher signatures."
+        : clearError.message;
+    }
+    if (oldPath) await supabase.storage.from(TEACHER_SIGNATURE_BUCKET).remove([oldPath]);
+    return null;
+  }
+
+  if (!hasFile) return null;
+  if (!isSignatureFile(signature)) return "Use a JPG, PNG or WebP signature under 1 MB.";
+  const extension = signatureExtension(signature.type);
+  if (!extension) return "Use a JPG, PNG or WebP signature.";
+
+  const { data: current } = await supabase
+    .from("teaching_staff")
+    .select("signature_path")
+    .eq("id", staffId)
+    .maybeSingle();
+  const oldPath = typeof current?.signature_path === "string" ? current.signature_path : "";
+  const path = `${staffId}/sig-${Date.now()}.${extension}`;
+  const bucket = supabase.storage.from(TEACHER_SIGNATURE_BUCKET);
+  const { error: uploadError } = await bucket.upload(path, signature, { contentType: signature.type, upsert: false });
+  if (uploadError) {
+    return /bucket not found|row-level security|policy/i.test(uploadError.message)
+      ? "Run supabase/0046_teacher_photos.sql in Supabase so the photo bucket can store signatures."
+      : uploadError.message;
+  }
+  const { error: pathError } = await supabase
+    .from("teaching_staff")
+    .update({ signature_path: path })
+    .eq("id", staffId);
+  if (pathError) {
+    await bucket.remove([path]);
+    return /signature_path|schema cache|does not exist/i.test(pathError.message)
+      ? "Run supabase/0092_teacher_signatures.sql in Supabase to turn on class teacher signatures."
+      : pathError.message;
+  }
+  if (oldPath) await bucket.remove([oldPath]);
+  return null;
+}
+
 export async function assignTeacherPosts(formData: FormData): Promise<Result> {
   const opened = await gate("staff");
   if (!opened.auth) return { error: opened.error };
@@ -605,6 +680,7 @@ export async function assignTeacherPosts(formData: FormData): Promise<Result> {
 
   const held = new Map<string, { staffId: string; name: string }>();
   for (const row of heldQuery.data || []) {
+    if (!row.staff_id) continue; // initials-only rows have no teacher to clash with
     held.set(String(row.subject_id), {
       staffId: String(row.staff_id),
       name: holderName(row.teaching_staff as { full_name?: string } | { full_name?: string }[] | null),
@@ -743,66 +819,8 @@ export async function assignTeacherPosts(formData: FormData): Promise<Result> {
   if (assistantError) return { error: assistantError };
 
   if (wantLead) {
-    const clearSignature = formData.get("clear_signature") === "1";
-    const signature = formData.get("signature");
-    const hasFile = signature instanceof File && signature.size > 0;
-
-    if (clearSignature && !hasFile) {
-      const { data: current } = await supabase
-        .from("teaching_staff")
-        .select("signature_path")
-        .eq("id", staffId)
-        .maybeSingle();
-      const oldPath = typeof current?.signature_path === "string" ? current.signature_path : "";
-      const { error: clearError } = await supabase
-        .from("teaching_staff")
-        .update({ signature_path: null })
-        .eq("id", staffId);
-      if (clearError) {
-        return {
-          error: /signature_path|schema cache|does not exist/i.test(clearError.message)
-            ? "Run supabase/0092_teacher_signatures.sql in Supabase to turn on class teacher signatures."
-            : clearError.message,
-        };
-      }
-      if (oldPath) await supabase.storage.from(TEACHER_SIGNATURE_BUCKET).remove([oldPath]);
-    } else if (hasFile) {
-      if (!(signature instanceof File) || !isSignatureFile(signature)) {
-        return { error: "Use a JPG, PNG or WebP signature under 1 MB." };
-      }
-      const extension = signatureExtension(signature.type);
-      if (!extension) return { error: "Use a JPG, PNG or WebP signature." };
-
-      const { data: current } = await supabase
-        .from("teaching_staff")
-        .select("signature_path")
-        .eq("id", staffId)
-        .maybeSingle();
-      const oldPath = typeof current?.signature_path === "string" ? current.signature_path : "";
-      const path = `${staffId}/sig-${Date.now()}.${extension}`;
-      const bucket = supabase.storage.from(TEACHER_SIGNATURE_BUCKET);
-      const { error: uploadError } = await bucket.upload(path, signature, { contentType: signature.type, upsert: false });
-      if (uploadError) {
-        return {
-          error: /bucket not found|row-level security|policy/i.test(uploadError.message)
-            ? "Run supabase/0046_teacher_photos.sql in Supabase so the photo bucket can store signatures."
-            : uploadError.message,
-        };
-      }
-      const { error: pathError } = await supabase
-        .from("teaching_staff")
-        .update({ signature_path: path })
-        .eq("id", staffId);
-      if (pathError) {
-        await bucket.remove([path]);
-        return {
-          error: /signature_path|schema cache|does not exist/i.test(pathError.message)
-            ? "Run supabase/0092_teacher_signatures.sql in Supabase to turn on class teacher signatures."
-            : pathError.message,
-        };
-      }
-      if (oldPath) await bucket.remove([oldPath]);
-    }
+    const signatureError = await applyStaffSignature(supabase, staffId, formData);
+    if (signatureError) return { error: signatureError };
   }
 
   if (wantLead) {
@@ -1101,6 +1119,134 @@ export async function saveClassTeacher(formData: FormData): Promise<Result> {
   return { ok: `${label} saved.` };
 }
 
+/** Report-card initials from a typed name: first + last initial, or two letters of a single word. */
+function deriveInitials(name: string) {
+  const parts = name.replace(/[^A-Za-z\s]/g, " ").split(/\s+/).filter(Boolean);
+  if (!parts.length) return "";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+/**
+ * Class teacher by typed name, with an optional signature, from the class page.
+ * Edits the current lead's record, or reuses / creates a teaching_staff record by name and makes
+ * them the lead. No email is needed, so no teacher desk sign-in is created here.
+ */
+export async function saveClassTeacherProfile(formData: FormData): Promise<Result> {
+  const opened = await gate("classes");
+  if (!opened.auth) return { error: opened.error };
+  const blocked = officeOnly(opened.auth);
+  if (blocked) return blocked;
+  const campusErr = campusFormError(formData);
+  if (campusErr) return campusErr;
+  const { classCode, stream, termId, campus } = group(formData);
+  if (!isUuid(termId) || !isClassCode(classCode)) return { error: "Choose a term and a class." };
+  const fullName = text(formData, "full_name", 120).replace(/\s+/g, " ");
+  if (fullName.length < 2) return { error: "Enter the class teacher's name." };
+  const { supabase } = opened.auth;
+
+  const { data: leadRow, error: leadError } = await supabase
+    .from("class_teachers")
+    .select("staff_id")
+    .eq("term_id", termId)
+    .eq("campus", campus)
+    .eq("class_code", classCode)
+    .eq("stream", stream)
+    .eq("role", "lead")
+    .maybeSingle();
+  if (leadError) return { error: leadError.message };
+
+  let staffId = leadRow?.staff_id ? String(leadRow.staff_id) : "";
+  let createdStaff = false;
+
+  if (staffId) {
+    const { data: current, error: currentError } = await supabase
+      .from("teaching_staff")
+      .select("full_name, initials")
+      .eq("id", staffId)
+      .maybeSingle();
+    if (currentError) return { error: currentError.message };
+    const patch: Record<string, string> = {};
+    if (String(current?.full_name || "") !== fullName) patch.full_name = fullName;
+    if (!String(current?.initials || "").trim()) patch.initials = deriveInitials(fullName);
+    if (Object.keys(patch).length) {
+      const { error } = await supabase.from("teaching_staff").update(patch).eq("id", staffId);
+      if (error) return { error: error.message };
+    }
+  } else {
+    const { data: roster, error: rosterError } = await supabase
+      .from("teaching_staff")
+      .select("id, full_name")
+      .eq("active", true);
+    if (rosterError) return { error: rosterError.message };
+    const wanted = fullName.toLowerCase();
+    const match = (roster || []).find((row) => String(row.full_name || "").replace(/\s+/g, " ").trim().toLowerCase() === wanted);
+    if (match) {
+      staffId = String(match.id);
+    } else {
+      const initials = deriveInitials(fullName);
+      if (initials.length < 2) return { error: "Use a name with at least two letters." };
+      const { data: created, error: createError } = await supabase
+        .from("teaching_staff")
+        .insert({ full_name: fullName, initials, campus, active: true })
+        .select("id")
+        .single();
+      if (createError || !created) return { error: createError?.message || "The teacher could not be added." };
+      staffId = String(created.id);
+      createdStaff = true;
+    }
+
+    const { data: ownRows, error: ownError } = await supabase
+      .from("class_teachers")
+      .select("campus, class_code, stream, role")
+      .eq("term_id", termId)
+      .eq("staff_id", staffId);
+    const undo = async (message: string): Promise<Result> => {
+      if (createdStaff) await supabase.from("teaching_staff").delete().eq("id", staffId);
+      return { error: message };
+    };
+    if (ownError) return undo(ownError.message);
+    const assistantHere = (ownRows || []).some(
+      (row) =>
+        row.campus === campus &&
+        row.class_code === classCode &&
+        streamOf(row.stream) === stream &&
+        (row.role || "lead") === "assistant",
+    );
+    if (assistantHere) return undo("That teacher is the assistant of this stream. Clear the assistant first.");
+
+    const cleared = await clearOtherLeadership(supabase, termId, staffId, { campus, classCode, stream, role: "lead" });
+    if (cleared) return undo(cleared);
+    const { error: dropSelf } = await supabase
+      .from("class_teachers")
+      .delete()
+      .eq("term_id", termId)
+      .eq("campus", campus)
+      .eq("class_code", classCode)
+      .eq("stream", stream)
+      .eq("staff_id", staffId);
+    if (dropSelf) return undo(dropSelf.message);
+    const { error: saveError } = await supabase.from("class_teachers").upsert(
+      { term_id: termId, campus, class_code: classCode, stream, staff_id: staffId, role: "lead" },
+      { onConflict: "term_id,campus,class_code,stream,role" },
+    );
+    if (saveError) return undo(saveError.message);
+  }
+
+  const signatureError = await applyStaffSignature(supabase, staffId, formData);
+  if (signatureError) {
+    refreshAcademics(`${ACADEMICS_BASE}/classes/${classCode}`, `${ACADEMICS_BASE}/staff`, `${ACADEMICS_BASE}/reports`);
+    return { error: `Class teacher saved, but the signature was not: ${signatureError}` };
+  }
+  try {
+    await syncReportCardsClassTeacherName(supabase, { staffId, fullName });
+  } catch {
+    /* Live resolve still shows the current lead name on cards. */
+  }
+  refreshAcademics(`${ACADEMICS_BASE}/classes/${classCode}`, `${ACADEMICS_BASE}/staff`, `${ACADEMICS_BASE}/reports`);
+  return { ok: `${fullName} saved as class teacher.` };
+}
+
 export async function saveSubjectTeacher(formData: FormData): Promise<Result> {
   const opened = await gate("classes");
   if (!opened.auth) return { error: opened.error };
@@ -1111,8 +1257,12 @@ export async function saveSubjectTeacher(formData: FormData): Promise<Result> {
   const { classCode, stream, termId, campus } = group(formData);
   const subjectId = text(formData, "subject_id", 40);
   const staffId = text(formData, "staff_id", 40);
+  const hasInitialsField = formData.has("initials");
+  const initials = text(formData, "initials", 12).replace(/[^A-Za-z]/g, "").toUpperCase().slice(0, 8);
   if (!termId || !classCode || !subjectId) return { error: "Choose a class and a subject." };
-  if (!staffId) {
+  if (initials && initials.length < 2) return { error: "Initials should be at least 2 letters." };
+  const scope = { term_id: termId, campus, class_code: classCode, stream, subject_id: subjectId };
+  if (!staffId && !initials) {
     const { error } = await opened.auth.supabase
       .from("subject_teachers")
       .delete()
@@ -1122,17 +1272,45 @@ export async function saveSubjectTeacher(formData: FormData): Promise<Result> {
       .eq("stream", stream)
       .eq("subject_id", subjectId);
     if (error) return { error: error.message };
-    refreshAcademics(`${ACADEMICS_BASE}/classes/${classCode}`);
+    refreshAcademics(`${ACADEMICS_BASE}/classes/${classCode}`, `${ACADEMICS_BASE}/reports`);
     return { ok: "Subject teacher saved." };
+  }
+  const initialsMissing = (message: string) =>
+    /initials|schema cache|does not exist|violates check|null value/i.test(message)
+      ? "Run supabase/0102_subject_teacher_initials.sql in Supabase to save subject initials."
+      : message;
+  if (!staffId) {
+    const { error } = await opened.auth.supabase
+      .from("subject_teachers")
+      .upsert({ ...scope, staff_id: null, initials }, { onConflict: "term_id,campus,class_code,stream,subject_id" });
+    if (error) return { error: initialsMissing(error.message) };
+    refreshAcademics(`${ACADEMICS_BASE}/classes/${classCode}`, `${ACADEMICS_BASE}/reports`);
+    return { ok: "Initials saved." };
   }
   const portal = await ensurePortalForStaffId(opened.auth.supabase, staffId);
   if (portal.error) return { error: portal.error };
+  const row: Record<string, unknown> = { ...scope, staff_id: staffId };
+  if (hasInitialsField) {
+    // A new teacher should not inherit initials typed for the previous one.
+    const { data: before } = await opened.auth.supabase
+      .from("subject_teachers")
+      .select("staff_id, initials")
+      .eq("term_id", termId)
+      .eq("campus", campus)
+      .eq("class_code", classCode)
+      .eq("stream", stream)
+      .eq("subject_id", subjectId)
+      .maybeSingle();
+    const swapped = Boolean(before?.staff_id) && String(before?.staff_id) !== staffId;
+    const unchanged = String(before?.initials || "").toUpperCase() === initials;
+    row.initials = swapped && unchanged ? null : initials || null;
+  }
   const { error } = await opened.auth.supabase.from("subject_teachers").upsert(
-    { term_id: termId, campus, class_code: classCode, stream, subject_id: subjectId, staff_id: staffId },
+    row,
     { onConflict: "term_id,campus,class_code,stream,subject_id" },
   );
-  if (error) return { error: error.message };
-  refreshAcademics(`${ACADEMICS_BASE}/classes/${classCode}`);
+  if (error) return { error: hasInitialsField ? initialsMissing(error.message) : error.message };
+  refreshAcademics(`${ACADEMICS_BASE}/classes/${classCode}`, `${ACADEMICS_BASE}/reports`);
   if (portal.created && portal.password && portal.email) {
     return {
       ok: "Subject teacher saved. Teacher desk sign-in was created. Share the password now.",
@@ -1890,6 +2068,16 @@ function joinNames(names: string[]) {
   return extra > 0 ? `${body} and ${extra} more` : body;
 }
 
+function combinedSittingKeys(formData: FormData) {
+  const keys = new Set(
+    formData
+      .getAll("sitting")
+      .map((value) => parseCombinedSitting(String(value || "")))
+      .flatMap((sitting) => (sitting ? [sittingKey(sitting)] : [])),
+  );
+  return { combined: text(formData, "combined", 1) === "1", keys };
+}
+
 export async function saveMarksheetScores(formData: FormData): Promise<Result> {
   const opened = await gate("assessments");
   if (!opened.auth) return { error: opened.error };
@@ -1900,32 +2088,60 @@ export async function saveMarksheetScores(formData: FormData): Promise<Result> {
   const classCode = text(formData, "class_code", 10);
   const stream = streamOf(text(formData, "stream", 20));
   const combine = text(formData, "combine", 1) === "1";
+  const { combined, keys: sittingKeys } = combinedSittingKeys(formData);
   const campusErr = campusFormError(formData);
   if (campusErr) return campusErr;
   const campus = formCampus(formData) ?? DEFAULT_CAMPUS;
-  if (!isUuid(termId) || name.length < 2 || !KINDS.has(kind) || !isClassCode(classCode)) return { error: "This marksheet could not be found." };
-  if (heldOn && !/^\d{4}-\d{2}-\d{2}$/.test(heldOn)) return { error: "This marksheet could not be found." };
+  if (!isUuid(termId) || !isClassCode(classCode)) return { error: "This marksheet could not be found." };
+  if (combined) {
+    if (sittingKeys.size < 2) return { error: "This marksheet could not be found." };
+  } else if (name.length < 2 || !KINDS.has(kind)) {
+    return { error: "This marksheet could not be found." };
+  }
+  if (!combined && heldOn && !/^\d{4}-\d{2}-\d{2}$/.test(heldOn)) return { error: "This marksheet could not be found." };
 
-  let query = opened.auth.supabase
-    .from("assessments")
-    .select("id, status, subject_id, stream, max_score, subjects(name)")
-    .eq("term_id", termId)
-    .eq("name", name)
-    .eq("kind", kind)
-    .eq("class_code", classCode)
-    .eq("campus", campus);
-  if (!combine) query = query.eq("stream", stream);
-  query = heldOn ? query.eq("held_on", heldOn) : query.is("held_on", null);
-  const { data, error } = await query;
-  if (error) return { error: "The marksheet could not be saved." };
-  const papers = ((data || []) as { id: string; status: string | null; subject_id: string; stream: string | null; max_score: number | string; subjects: unknown }[]).map((paper) => ({
-    id: String(paper.id),
-    status: paper.status || "open",
-    subjectId: String(paper.subject_id),
-    stream: streamOf(paper.stream),
-    max: num(paper.max_score) ?? 100,
-    subject: named(paper.subjects),
-  }));
+  let papers: { id: string; status: string; subjectId: string; stream: string; max: number; subject: string }[] = [];
+  if (combined) {
+    const { data, error } = await opened.auth.supabase
+      .from("assessments")
+      .select("id, status, subject_id, stream, campus, name, kind, held_on, max_score, subjects(name)")
+      .eq("term_id", termId)
+      .eq("class_code", classCode)
+      .eq("stream", stream)
+      .eq("campus", campus);
+    if (error) return { error: "The marksheet could not be saved." };
+    papers = ((data || []) as { id: string; status: string | null; subject_id: string; stream: string | null; name: string; kind: string; held_on: string | null; max_score: number | string; subjects: unknown }[])
+      .filter((paper) => sittingKeys.has(`${paper.name}\u001f${paper.kind}\u001f${paper.held_on || ""}`))
+      .map((paper) => ({
+        id: String(paper.id),
+        status: paper.status || "open",
+        subjectId: String(paper.subject_id),
+        stream: streamOf(paper.stream),
+        max: num(paper.max_score) ?? 100,
+        subject: named(paper.subjects),
+      }));
+  } else {
+    let query = opened.auth.supabase
+      .from("assessments")
+      .select("id, status, subject_id, stream, max_score, subjects(name)")
+      .eq("term_id", termId)
+      .eq("name", name)
+      .eq("kind", kind)
+      .eq("class_code", classCode)
+      .eq("campus", campus);
+    if (!combine) query = query.eq("stream", stream);
+    query = heldOn ? query.eq("held_on", heldOn) : query.is("held_on", null);
+    const { data, error } = await query;
+    if (error) return { error: "The marksheet could not be saved." };
+    papers = ((data || []) as { id: string; status: string | null; subject_id: string; stream: string | null; max_score: number | string; subjects: unknown }[]).map((paper) => ({
+      id: String(paper.id),
+      status: paper.status || "open",
+      subjectId: String(paper.subject_id),
+      stream: streamOf(paper.stream),
+      max: num(paper.max_score) ?? 100,
+      subject: named(paper.subjects),
+    }));
+  }
   if (!papers.length) return { error: "This marksheet is no longer on the list." };
 
   const nursery = classSection(classCode) === "nursery";
@@ -2004,7 +2220,7 @@ export async function saveMarksheetScores(formData: FormData): Promise<Result> {
   if (saveError) return { error: saveError.message };
   await logAcademics(opened.auth.supabase, opened.auth.user.id, {
     kind: "marks",
-    body: `Saved marks on ${name} for ${combine ? `${classLabel(classCode, undefined, campus)} (all streams)` : classLabel(classCode, stream, campus)}.`,
+    body: `Saved marks on ${combined ? "the combined marksheet" : name} for ${combine ? `${classLabel(classCode, undefined, campus)} (all streams)` : classLabel(classCode, stream, campus)}.`,
   });
   refreshAcademics(`${ACADEMICS_BASE}/assessments/marksheet`);
   return { ok: "Marks saved." };
@@ -2029,6 +2245,7 @@ export async function setMarksheetLocks(formData: FormData): Promise<Result> {
   const classCode = text(formData, "class_code", 10);
   const stream = streamOf(text(formData, "stream", 20));
   const combine = text(formData, "combine", 1) === "1";
+  const { combined, keys: sittingKeys } = combinedSittingKeys(formData);
   const campusErr = campusFormError(formData);
   if (campusErr) return campusErr;
   const campus = formCampus(formData) ?? DEFAULT_CAMPUS;
@@ -2037,35 +2254,61 @@ export async function setMarksheetLocks(formData: FormData): Promise<Result> {
   const action = parts[0];
   const target = parts[1] === "subject" ? `subject:${parts[2] || ""}` : (parts[1] || "");
   const subjectTarget = target.startsWith("subject:") ? target.slice("subject:".length) : "";
-  if (!isUuid(termId) || name.length < 2 || !KINDS.has(kind) || !isClassCode(classCode)) return { error: "This marksheet could not be found." };
-  if (heldOn && !/^\d{4}-\d{2}-\d{2}$/.test(heldOn)) return { error: "This marksheet could not be found." };
+  if (!isUuid(termId) || !isClassCode(classCode)) return { error: "This marksheet could not be found." };
+  if (combined) {
+    if (sittingKeys.size < 2) return { error: "This marksheet could not be found." };
+  } else if (name.length < 2 || !KINDS.has(kind)) {
+    return { error: "This marksheet could not be found." };
+  }
+  if (!combined && heldOn && !/^\d{4}-\d{2}-\d{2}$/.test(heldOn)) return { error: "This marksheet could not be found." };
   if ((action !== "approve" && action !== "unlock") || !target) return { error: "Choose a subject on this marksheet." };
   if (target !== "all" && !subjectTarget && !isUuid(target)) return { error: "Choose a subject on this marksheet." };
   if (subjectTarget && (!combine || !isUuid(subjectTarget))) return { error: "Choose a subject on this marksheet." };
 
-  let query = opened.auth.supabase
-    .from("assessments")
-    .select("id, status, subject_id, stream, subjects(name)")
-    .eq("term_id", termId)
-    .eq("name", name)
-    .eq("kind", kind)
-    .eq("class_code", classCode)
-    .eq("campus", campus);
-  if (!combine) query = query.eq("stream", stream);
-  query = heldOn ? query.eq("held_on", heldOn) : query.is("held_on", null);
-  const { data, error } = await query;
-  if (error) return { error: "The marksheet could not be updated." };
-  let papers = ((data || []) as { id: string; status: string | null; subject_id: string; stream: string | null; subjects: unknown }[]).map((paper) => ({
-    id: String(paper.id),
-    status: paper.status || "open",
-    subjectId: String(paper.subject_id),
-    stream: streamOf(paper.stream),
-    subject: named(paper.subjects),
-  }));
+  let papers: { id: string; status: string; subjectId: string; stream: string; subject: string }[] = [];
+  if (combined) {
+    const { data, error } = await opened.auth.supabase
+      .from("assessments")
+      .select("id, status, subject_id, stream, name, kind, held_on, subjects(name)")
+      .eq("term_id", termId)
+      .eq("class_code", classCode)
+      .eq("stream", stream)
+      .eq("campus", campus);
+    if (error) return { error: "The marksheet could not be updated." };
+    papers = ((data || []) as { id: string; status: string | null; subject_id: string; stream: string | null; name: string; kind: string; held_on: string | null; subjects: unknown }[])
+      .filter((paper) => sittingKeys.has(`${paper.name}\u001f${paper.kind}\u001f${paper.held_on || ""}`))
+      .map((paper) => ({
+        id: String(paper.id),
+        status: paper.status || "open",
+        subjectId: String(paper.subject_id),
+        stream: streamOf(paper.stream),
+        subject: named(paper.subjects),
+      }));
+  } else {
+    let query = opened.auth.supabase
+      .from("assessments")
+      .select("id, status, subject_id, stream, subjects(name)")
+      .eq("term_id", termId)
+      .eq("name", name)
+      .eq("kind", kind)
+      .eq("class_code", classCode)
+      .eq("campus", campus);
+    if (!combine) query = query.eq("stream", stream);
+    query = heldOn ? query.eq("held_on", heldOn) : query.is("held_on", null);
+    const { data, error } = await query;
+    if (error) return { error: "The marksheet could not be updated." };
+    papers = ((data || []) as { id: string; status: string | null; subject_id: string; stream: string | null; subjects: unknown }[]).map((paper) => ({
+      id: String(paper.id),
+      status: paper.status || "open",
+      subjectId: String(paper.subject_id),
+      stream: streamOf(paper.stream),
+      subject: named(paper.subjects),
+    }));
+  }
   if (subjectTarget) papers = papers.filter((paper) => paper.subjectId === subjectTarget);
   else if (target !== "all") papers = papers.filter((paper) => paper.id === target);
   if (!papers.length) return { error: "That subject is no longer on this marksheet." };
-  const where = `${name} for ${combine ? `${classLabel(classCode, undefined, campus)} (all streams)` : classLabel(classCode, stream, campus)}`;
+  const where = `${combined ? "the combined marksheet" : name} for ${combine ? `${classLabel(classCode, undefined, campus)} (all streams)` : classLabel(classCode, stream, campus)}`;
   const paperLabel = (paper: { subject: string; stream: string }) => combine && paper.stream ? `${paper.subject} ${paper.stream}` : paper.subject;
 
   if (action === "unlock") {
@@ -2199,8 +2442,8 @@ export async function prepareReports(formData: FormData): Promise<Result> {
   const reportTitle = text(formData, "report_title", 80);
   try {
     const result = await prepareClassReports(opened.auth.supabase, { termId, classCode, stream, campus, sets: chosen.sets, reportTitle });
-    // Every draft gets fresh AI Class Teacher and Principal remarks, except remarks typed or uploaded by hand.
-    // Subject and co-curricular remarks already on a card are kept. Provenance/audit writes stay off here (slow path).
+    // Every draft gets fresh AI Class Teacher, Principal and co-curricular remarks, except ones typed or uploaded by hand.
+    // Subject remarks already on a card are kept. Provenance/audit writes stay off here (slow path).
     const comments = await fillDraftComments(opened.auth, { termId, classCode, stream, campus }, { rewriteAi: true, skipTrail: true });
     await logAcademics(opened.auth.supabase, opened.auth.user.id, {
       kind: "report",
@@ -2213,7 +2456,7 @@ export async function prepareReports(formData: FormData): Promise<Result> {
     }
     const parts = [
       result.prepared ? `Prepared ${result.prepared} report ${result.prepared === 1 ? "card" : "cards"}` : null,
-      comments.ai ? `AI (Grok) wrote class teacher and principal comments on ${comments.ai}` : null,
+      comments.ai ? `AI (Grok) wrote class teacher, principal and co-curricular comments on ${comments.ai}` : null,
       comments.fallback ? `${comments.fallback} used template comments${grokApiKey() ? " (AI did not reply for them)" : " (AI key not set on the server)"}` : null,
       comments.skipped ? `left ${comments.skipped} with manual or uploaded remarks` : null,
     ].filter(Boolean);
@@ -2271,6 +2514,110 @@ export async function prepareBatchReport(formData: FormData): Promise<BatchRepor
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Reports could not be prepared." };
   }
+}
+
+export type SaveReportDefaultResult = {
+  ok?: string;
+  error?: string;
+  saved?: ReportGenerationDefault;
+};
+
+export async function saveReportGenerationDefault(input: {
+  termId: string;
+  campus: string;
+  reportTitle: string;
+  sets: ReportDefaultSet[];
+}): Promise<SaveReportDefaultResult> {
+  const opened = await gate("reports");
+  if (!opened.auth) return { error: opened.error };
+  const blocked = officeOnly(opened.auth);
+  if (blocked) return { error: blocked.error };
+
+  const termId = String(input.termId || "").trim();
+  if (!isUuid(termId)) return { error: "Choose a term first." };
+
+  const campus = operationalCampus(input.campus);
+  if (opened.auth.campuses.length && !opened.auth.campuses.includes(campus)) {
+    return { error: "That campus is outside your desk scope." };
+  }
+
+  const sets = parseDefaultSets(input.sets);
+  if (!sets.length) return { error: "Choose at least one assessment before saving a default." };
+
+  const total = roundShare(sets.reduce((sum, entry) => sum + entry.share, 0));
+  if (Math.abs(total - 100) > 0.05) {
+    return { error: `The shares must add up to 100%. They currently add up to ${total}%.` };
+  }
+
+  const reportTitle = normaliseReportTitle(input.reportTitle).slice(0, 80);
+  const { error } = await opened.auth.supabase
+    .from("report_generation_defaults")
+    .upsert(
+      {
+        term_id: termId,
+        campus,
+        report_title: reportTitle,
+        sets,
+        updated_at: new Date().toISOString(),
+        updated_by: opened.auth.user.id,
+      },
+      { onConflict: "term_id,campus" },
+    );
+
+  if (error) {
+    if (reportGenerationDefaultsSchemaMissing(error.message)) {
+      return { error: "Run supabase/0103_report_generation_defaults.sql in the Supabase SQL editor, then try saving again." };
+    }
+    return { error: error.message };
+  }
+
+  await logAcademics(opened.auth.supabase, opened.auth.user.id, {
+    kind: "report",
+    body: `Saved default report card arrangement for ${campus} (${sets.length} ${sets.length === 1 ? "assessment" : "assessments"}).`,
+  });
+  refreshAcademics(`${ACADEMICS_BASE}/reports`);
+  return {
+    ok: `Saved as default for ${campus}.`,
+    saved: { campus, reportTitle, sets },
+  };
+}
+
+export async function clearReportGenerationDefault(input: {
+  termId: string;
+  campus: string;
+}): Promise<{ ok?: string; error?: string }> {
+  const opened = await gate("reports");
+  if (!opened.auth) return { error: opened.error };
+  const blocked = officeOnly(opened.auth);
+  if (blocked) return { error: blocked.error };
+
+  const termId = String(input.termId || "").trim();
+  if (!isUuid(termId)) return { error: "Choose a term first." };
+
+  const campus = operationalCampus(input.campus);
+  if (opened.auth.campuses.length && !opened.auth.campuses.includes(campus)) {
+    return { error: "That campus is outside your desk scope." };
+  }
+
+  const { error } = await opened.auth.supabase
+    .from("report_generation_defaults")
+    .delete()
+    .eq("term_id", termId)
+    .eq("campus", campus);
+
+  if (error) {
+    if (reportGenerationDefaultsSchemaMissing(error.message)) {
+      return { error: "Run supabase/0103_report_generation_defaults.sql in the Supabase SQL editor first." };
+    }
+    return { error: error.message };
+  }
+
+  await logAcademics(opened.auth.supabase, opened.auth.user.id, {
+    kind: "report",
+    body: `Cleared default report card arrangement for ${campus}.`,
+  });
+  refreshAcademics(`${ACADEMICS_BASE}/reports`);
+  return { ok: `Cleared saved default for ${campus}.` };
 }
 
 export async function approveReports(formData: FormData): Promise<Result> {

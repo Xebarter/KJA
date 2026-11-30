@@ -36,6 +36,7 @@ export function academicsSchemaScript(message: string | null | undefined) {
   if (message && /skills|activity_score|0026_cocurricular|column .*score/i.test(message) && /report_card_activities|cocurricular/i.test(message)) {
     return "supabase/0026_cocurricular_skills.sql";
   }
+  if (message && /primary_term_discipline/i.test(message)) return "supabase/0100_primary_term_discipline.sql";
   if (message && /comment_engine|comment_templates|comment_rules|generated_report_comments|report_card_activities|cocurricular_comment/i.test(message)) {
     return "supabase/0025_comment_engine.sql";
   }

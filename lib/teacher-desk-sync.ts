@@ -32,7 +32,7 @@ export async function syncAssignedTeacherDeskLogins(): Promise<TeacherDeskSyncRe
 
   const [classPosts, subjectPosts, staffQuery] = await Promise.all([
     service.from("class_teachers").select("staff_id"),
-    service.from("subject_teachers").select("staff_id"),
+    service.from("subject_teachers").select("staff_id").not("staff_id", "is", null),
     service.from("teaching_staff").select("id, full_name, email, profile_id, active").eq("active", true),
   ]);
 

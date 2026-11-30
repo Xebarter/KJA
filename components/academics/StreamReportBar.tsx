@@ -11,6 +11,7 @@ import { DeskForm } from "@/components/academics/Form";
 import { GenerateReportsDialog } from "@/components/academics/GenerateReportsDialog";
 import { ACADEMICS_BASE, streamQuery } from "@/lib/academics";
 import type { ReportSitting } from "@/lib/academics-reports";
+import type { ReportGenerationDefault } from "@/lib/report-generation-defaults";
 
 type ReportAction = (formData: FormData) => Promise<{ error?: string; ok?: string; href?: string }>;
 
@@ -22,6 +23,9 @@ export function StreamReportBar({
   drafts,
   cards,
   sittings,
+  savedDefault = null,
+  canSaveDefault = false,
+  onDefaultChange,
   reportTitle,
   className = "rpt-actions",
   prepareAction = prepareReports,
@@ -40,6 +44,9 @@ export function StreamReportBar({
   drafts: number;
   cards: number;
   sittings: ReportSitting[];
+  savedDefault?: ReportGenerationDefault | null;
+  canSaveDefault?: boolean;
+  onDefaultChange?: (campus: string, next: ReportGenerationDefault | null) => void;
   reportTitle?: string | null;
   className?: string;
   prepareAction?: ReportAction;
@@ -64,6 +71,9 @@ export function StreamReportBar({
         stream={stream}
         campus={campus}
         sittings={sittings}
+        savedDefault={savedDefault}
+        canSaveDefault={canSaveDefault}
+        onDefaultChange={onDefaultChange}
         defaultTitle={reportTitle || undefined}
         prepareAction={prepareAction}
       />

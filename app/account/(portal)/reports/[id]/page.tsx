@@ -12,6 +12,7 @@ import {
   resolveClassTeacherName,
 } from "@/lib/academics-reports";
 import { loadReportClosing } from "@/lib/report-closing";
+import { loadClassAggregateAverage } from "@/lib/report-cards-pdf";
 import { getSessionUser } from "@/lib/portal";
 import { isUuid } from "@/lib/students";
 import { serviceClient } from "@/lib/supabase/service";
@@ -62,7 +63,7 @@ export default async function ParentReportPage({ params }: { params: Promise<{ i
   const termMeta = Array.isArray(term) ? term[0] : term;
   const termYear = termMeta?.year != null ? Number(termMeta.year) : null;
   const signatureDb = serviceClient() ?? supabase;
-  const [classTeacherSignatureSrc, classTeacherName] = await Promise.all([
+  const [classTeacherSignatureSrc, classTeacherName, classAggregateAverage] = await Promise.all([
     nursery
       ? resolveClassTeacherSignatureSrc(signatureDb, {
           termId: card.term_id,
@@ -79,6 +80,7 @@ export default async function ParentReportPage({ params }: { params: Promise<{ i
       campus: pupil.campus,
       fallback: card.class_teacher_name,
     }),
+    loadClassAggregateAverage(supabase, { termId: card.term_id, classCode: card.class_code, stream: card.stream || "" }),
   ]);
   const sheet: SheetCard = {
     id,
@@ -101,6 +103,7 @@ export default async function ParentReportPage({ params }: { params: Promise<{ i
     overall_score: num(card.overall_score),
     overall_aggregate: num((card as { overall_aggregate?: number | null }).overall_aggregate),
     overall_grade: (card as { overall_grade?: string | null }).overall_grade ?? null,
+    class_aggregate_average: classAggregateAverage,
     overall_position: num(card.overall_position),
     status: "published",
     student_id: card.student_id,

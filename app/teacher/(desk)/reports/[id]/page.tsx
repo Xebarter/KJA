@@ -26,6 +26,7 @@ import {
 } from "@/lib/academics-reports";
 import { ensureDraftReportComments } from "@/lib/comment-engine";
 import { loadReportClosing } from "@/lib/report-closing";
+import { loadClassAggregateAverage } from "@/lib/report-cards-pdf";
 import { isUuid } from "@/lib/students";
 import { serviceClient } from "@/lib/supabase/service";
 import { leadsClass, TEACHER_BASE } from "@/lib/teacher";
@@ -113,7 +114,7 @@ export default async function TeacherReportPage({ params }: { params: Promise<{ 
         ? (await supabase.from("report_card_activities").select("slot, activity_name, level").eq("report_card_id", id).order("slot")).data
         : activityQuery.data;
 
-  const [{ data: pupil }, { data: lines }, matesQuery, parts, skillLinesByCard, initials, bands] = await Promise.all([
+  const [{ data: pupil }, { data: lines }, matesQuery, parts, skillLinesByCard, initials, bands, classAggregateAverage] = await Promise.all([
     supabase.from("students").select("full_name, student_number, photo_path, campus, date_of_birth").eq("id", card.student_id).maybeSingle(),
     supabase.from("report_lines").select("*").eq("report_card_id", id),
     card.class_code
@@ -130,6 +131,7 @@ export default async function TeacherReportPage({ params }: { params: Promise<{ 
       ? loadSubjectInitials(supabase, { termId: card.term_id, classCode: card.class_code, stream: card.stream || "" })
       : Promise.resolve(new Map<string, string>()),
     supabase.from("grade_bands").select("label, min_score, max_score, sort_order, section").in("section", gradeBandSectionsToLoad(card.class_code)).order("sort_order"),
+    loadClassAggregateAverage(supabase, { termId: card.term_id, classCode: card.class_code, stream: card.stream || "" }),
   ]);
   const [classTeacherSignatureSrc, classTeacherName] = await Promise.all([
     resolveClassTeacherSignatureSrc(supabase, {
@@ -198,6 +200,7 @@ export default async function TeacherReportPage({ params }: { params: Promise<{ 
     overall_score: num(card.overall_score),
     overall_aggregate: num((card as { overall_aggregate?: number | null }).overall_aggregate),
     overall_grade: (card as { overall_grade?: string | null }).overall_grade ?? null,
+    class_aggregate_average: classAggregateAverage,
     overall_position: num(card.overall_position),
     status: card.status,
     student_id: card.student_id,

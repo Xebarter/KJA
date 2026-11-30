@@ -1,17 +1,23 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { prepareBatchReport } from "@/app/academics_office/(desk)/actions";
+import {
+  clearReportGenerationDefault,
+  prepareBatchReport,
+  saveReportGenerationDefault,
+} from "@/app/academics_office/(desk)/actions";
 import { classLabel, type ClassGroup } from "@/lib/academics";
 import { reportSittingKey, type ReportSitting } from "@/lib/academics-reports";
 import type { RollPupil } from "@/lib/academics-roll";
+import {
+  applyDefaultToSittings,
+  matchesSavedDefault,
+  roundShare,
+  type ReportGenerationDefault,
+} from "@/lib/report-generation-defaults";
 import { DEFAULT_REPORT_TITLE } from "@/lib/report-title";
 
 const nf = (value: number) => value.toLocaleString("en-GB");
-
-function roundShare(value: number) {
-  return Math.round(value * 10) / 10;
-}
 
 type CatalogEntry = {
   sitting: ReportSitting;
@@ -68,6 +74,8 @@ export function BatchGenerateReportsDialog({
   campus,
   groups,
   sittingsByClass,
+  savedDefault = null,
+  onDefaultChange,
   defaultTitle = DEFAULT_REPORT_TITLE,
 }: {
   open: boolean;
@@ -77,6 +85,8 @@ export function BatchGenerateReportsDialog({
   campus: string;
   groups: ClassGroup<RollPupil>[];
   sittingsByClass: Record<string, ReportSitting[]>;
+  savedDefault?: ReportGenerationDefault | null;
+  onDefaultChange?: (campus: string, next: ReportGenerationDefault | null) => void;
   defaultTitle?: string;
 }) {
   const primaryGroups = useMemo(() => groups.filter((group) => group.section === "primary"), [groups]);
@@ -86,16 +96,22 @@ export function BatchGenerateReportsDialog({
     () => buildCatalog(primaryGroups, sittingsByClass, false),
     [primaryGroups, sittingsByClass],
   );
+  const primarySittings = useMemo(
+    () => primaryCatalog.map((entry) => entry.sitting),
+    [primaryCatalog],
+  );
   const nurseryCatalog = useMemo(
     () => buildCatalog(nurseryGroups, sittingsByClass, true),
     [nurseryGroups, sittingsByClass],
   );
 
-  const [title, setTitle] = useState(defaultTitle || DEFAULT_REPORT_TITLE);
+  const [title, setTitle] = useState(savedDefault?.reportTitle || defaultTitle || DEFAULT_REPORT_TITLE);
   const [primaryPicked, setPrimaryPicked] = useState<Set<string>>(new Set());
   const [primaryOrder, setPrimaryOrder] = useState<string[]>([]);
   const [primaryShares, setPrimaryShares] = useState<Record<string, string>>({});
   const [nurseryPicked, setNurseryPicked] = useState<string>("");
+  const [savingDefault, setSavingDefault] = useState(false);
+  const [defaultNotice, setDefaultNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
   const [phase, setPhase] = useState<"config" | "running" | "done">("config");
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -103,20 +119,27 @@ export function BatchGenerateReportsDialog({
   const [results, setResults] = useState<BatchOutcome[]>([]);
   const closeRef = useRef<HTMLButtonElement>(null);
 
+  const savedDefaultRef = useRef(savedDefault);
+  savedDefaultRef.current = savedDefault;
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
     setPhase("config");
     setCurrentIndex(0);
     setCurrentLabel("");
     setResults([]);
-    setTitle(defaultTitle || DEFAULT_REPORT_TITLE);
-    setPrimaryPicked(new Set(primaryCatalog.map((entry) => entry.sitting.key)));
-    setPrimaryOrder(primaryCatalog.map((entry) => entry.sitting.key));
-    setPrimaryShares(
-      Object.fromEntries(primaryCatalog.map((entry) => [entry.sitting.key, String(entry.sitting.share)])),
-    );
+    setDefaultNotice(null);
+    const activeDefault = savedDefaultRef.current;
+    const initial = applyDefaultToSittings(primarySittings, activeDefault);
+    setTitle(activeDefault?.reportTitle || defaultTitle || DEFAULT_REPORT_TITLE);
+    setPrimaryPicked(initial.picked);
+    setPrimaryOrder(initial.order);
+    setPrimaryShares(initial.shares);
     setNurseryPicked(nurseryCatalog[0]?.sitting.key ?? "");
-  }, [open, defaultTitle, primaryCatalog, nurseryCatalog]);
+  }, [open, defaultTitle, primarySittings, nurseryCatalog]);
 
   useEffect(() => {
     if (!open) return;
@@ -160,6 +183,83 @@ export function BatchGenerateReportsDialog({
   const needsNursery = nurseryGroups.length > 0 && nurseryCatalog.length > 0;
   const primaryReady = !needsPrimary || (chosenPrimary.length > 0 && primaryValidShares && Math.abs(primaryTotal - 100) <= 0.05);
   const nurseryReady = !needsNursery || Boolean(nurseryPicked);
+
+  const isMatchingPrimaryDefault = useMemo(() => {
+    if (!needsPrimary || !savedDefault) return false;
+    return matchesSavedDefault(
+      {
+        title,
+        chosen: chosenPrimary.map((entry, index) => ({
+          key: entry.sitting.key,
+          share: primaryShareValues[index] ?? Number.NaN,
+        })),
+      },
+      primarySittings,
+      savedDefault,
+    );
+  }, [needsPrimary, savedDefault, title, chosenPrimary, primaryShareValues, primarySittings]);
+
+  function applySavedPrimaryDefault() {
+    if (!savedDefault) return;
+    const applied = applyDefaultToSittings(primarySittings, savedDefault);
+    setPrimaryPicked(applied.picked);
+    setPrimaryOrder(applied.order);
+    setPrimaryShares(applied.shares);
+    setTitle(savedDefault.reportTitle || DEFAULT_REPORT_TITLE);
+    setDefaultNotice(null);
+  }
+
+  async function handleSavePrimaryDefault() {
+    if (!needsPrimary || !primaryReady || !title.trim() || savingDefault) return;
+    setSavingDefault(true);
+    setDefaultNotice(null);
+    try {
+      const result = await saveReportGenerationDefault({
+        termId,
+        campus,
+        reportTitle: title,
+        sets: chosenPrimary.map((entry, index) => ({
+          key: entry.sitting.key,
+          share: roundShare(primaryShareValues[index] ?? 0),
+        })),
+      });
+      if (result.error) {
+        setDefaultNotice({ tone: "error", text: result.error });
+      } else {
+        if (result.saved) onDefaultChange?.(result.saved.campus, result.saved);
+        setDefaultNotice({ tone: "ok", text: result.ok || `Saved as default for ${campus}.` });
+      }
+    } catch (error) {
+      setDefaultNotice({
+        tone: "error",
+        text: error instanceof Error ? error.message : "Could not save default arrangement.",
+      });
+    } finally {
+      setSavingDefault(false);
+    }
+  }
+
+  async function handleClearPrimaryDefault() {
+    if (savingDefault) return;
+    setSavingDefault(true);
+    setDefaultNotice(null);
+    try {
+      const result = await clearReportGenerationDefault({ termId, campus });
+      if (result.error) {
+        setDefaultNotice({ tone: "error", text: result.error });
+      } else {
+        onDefaultChange?.(campus, null);
+        setDefaultNotice({ tone: "ok", text: result.ok || `Cleared saved default for ${campus}.` });
+      }
+    } catch (error) {
+      setDefaultNotice({
+        tone: "error",
+        text: error instanceof Error ? error.message : "Could not clear saved default.",
+      });
+    } finally {
+      setSavingDefault(false);
+    }
+  }
 
   const readiness = useMemo(() => {
     let eligible = 0;
@@ -399,6 +499,36 @@ export function BatchGenerateReportsDialog({
                 </div>
                 {primaryCatalog.length > 0 ? (
                   <>
+                    {savedDefault ? (
+                      <div className="rpt-default-bar">
+                        <span className="rpt-default-bar-copy">
+                          <i className="fa-solid fa-bookmark" aria-hidden="true" />
+                          <span>
+                            Default saved for <strong>{savedDefault.campus}</strong>
+                          </span>
+                        </span>
+                        <div className="rpt-default-bar-actions">
+                          {!isMatchingPrimaryDefault ? (
+                            <button
+                              type="button"
+                              className="rpt-generate-even"
+                              onClick={applySavedPrimaryDefault}
+                              disabled={savingDefault}
+                            >
+                              Apply default
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="rpt-default-clear"
+                            onClick={handleClearPrimaryDefault}
+                            disabled={savingDefault}
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                     <div className="rpt-generate-tools">
                       <label className="rpt-generate-all">
                         <input
@@ -413,15 +543,32 @@ export function BatchGenerateReportsDialog({
                         />
                         <span>All assessments</span>
                       </label>
-                      <button
-                        type="button"
-                        className="rpt-generate-even"
-                        onClick={spreadPrimaryEven}
-                        disabled={!chosenPrimary.length}
-                      >
-                        Split evenly
-                      </button>
+                      <div className="rpt-generate-tools-actions">
+                        <button
+                          type="button"
+                          className="rpt-generate-even"
+                          onClick={spreadPrimaryEven}
+                          disabled={!chosenPrimary.length}
+                        >
+                          Split evenly
+                        </button>
+                        <button
+                          type="button"
+                          className={`rpt-generate-even rpt-default-save${isMatchingPrimaryDefault ? " is-saved" : ""}`}
+                          onClick={handleSavePrimaryDefault}
+                          disabled={!primaryReady || !title.trim() || savingDefault || isMatchingPrimaryDefault}
+                          title={`Reuse this title, order, and percentages for other classes in ${campus}`}
+                        >
+                          <i className={`fa-solid ${isMatchingPrimaryDefault ? "fa-check" : "fa-bookmark"}`} aria-hidden="true" />{" "}
+                          {savingDefault ? "Saving…" : isMatchingPrimaryDefault ? "Saved as default" : "Save as default"}
+                        </button>
+                      </div>
                     </div>
+                    {defaultNotice ? (
+                      <p className={`rpt-default-notice is-${defaultNotice.tone}`} role="status">
+                        {defaultNotice.text}
+                      </p>
+                    ) : null}
                     <ul className="rpt-generate-list">
                       {orderedPrimary.map(({ sitting, classCount }) => {
                         const on = primaryPicked.has(sitting.key);

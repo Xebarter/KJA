@@ -381,6 +381,11 @@ article.acd-sheet .acd-sheet-figures.is-primary > div.is-average {
   --metric-label: #17645e;
   --metric-ink: #17645e;
 }
+article.acd-sheet .acd-sheet-figures.is-primary > div.is-average dt {
+  font-size: .56rem;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
 article.acd-sheet .acd-sheet-figures.is-primary > div.is-aggregate {
   --metric-fill: #fbf5e8;
   --metric-edge: rgba(194, 154, 82, .48);
@@ -1270,12 +1275,8 @@ article.acd-sheet .acd-sheet-edge-watermarks .is-bottom {
   margin: 0 auto;
   object-position: center bottom;
 }
-/* Upper-primary art has a wide transparent margin on the inner side, so the
-   box is wider and the drawing is pinned to the outer edge. */
-article.acd-sheet.is-upper-primary .acd-sheet-edge-watermarks .is-right {
-  width: 76mm;
-  max-height: 54%;
-  opacity: .44;
+article.acd-sheet.is-lower-primary .acd-sheet-edge-watermarks .is-bottom {
+  opacity: .12;
 }
 article.acd-sheet.is-upper-primary .acd-sheet-edge-watermarks .is-bottom {
   bottom: 0;
@@ -1619,10 +1620,16 @@ article.acd-sheet.is-primary .acd-sheet-record tfoot th {
   letter-spacing: .16em;
   text-align: left;
 }
+article.acd-sheet.is-primary .acd-sheet-record tfoot td.is-set,
 article.acd-sheet.is-primary .acd-sheet-record tfoot td.is-score {
   text-align: center;
-  background: #e3f5ea;
   font-weight: 800;
+}
+article.acd-sheet.is-primary .acd-sheet-record tfoot td.is-score {
+  background: #e3f5ea;
+}
+article.acd-sheet.is-primary .acd-sheet-record table.is-dense tfoot td.is-set {
+  font-size: .76rem;
 }
 
 /* Key for shortened assessment titles */
@@ -1718,7 +1725,7 @@ article.acd-sheet.is-primary .acd-sheet-next {
 }
 article.acd-sheet.is-primary .acd-sheet-signs {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 0.45rem;
   margin-top: 0.35rem;
 }
@@ -1734,9 +1741,6 @@ article.acd-sheet.is-primary .acd-sheet-signs > div {
   box-shadow: inset 0 2px 0 var(--primary-header-green);
 }
 article.acd-sheet.is-primary .acd-sheet-signs > div:nth-child(2) {
-  box-shadow: inset 0 2px 0 var(--origin-primary);
-}
-article.acd-sheet.is-primary .acd-sheet-signs > div:nth-child(3) {
   box-shadow: inset 0 2px 0 var(--primary-header-red);
 }
 article.acd-sheet.is-primary .acd-sheet-sign-label {
@@ -1748,9 +1752,6 @@ article.acd-sheet.is-primary .acd-sheet-sign-label {
   text-transform: uppercase;
 }
 article.acd-sheet.is-primary .acd-sheet-signs > div:nth-child(2) .acd-sheet-sign-label {
-  color: var(--origin-primary);
-}
-article.acd-sheet.is-primary .acd-sheet-signs > div:nth-child(3) .acd-sheet-sign-label {
   color: var(--primary-header-red-deep);
 }
 article.acd-sheet.is-primary .acd-sheet-sign-img {
@@ -1819,6 +1820,71 @@ article.acd-sheet.is-primary.is-lower-primary .acd-sheet-signs > div,
 article.acd-sheet.is-primary.is-upper-primary .acd-sheet-signs > div {
   background: linear-gradient(180deg, rgba(251, 250, 249, .38), rgba(255, 255, 255, .46));
 }
+/* Lower primary is one A4 page. These trims are small enough to keep the same card. */
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-banner {
+  grid-template-columns: 4.7rem minmax(0, 1fr) 4.7rem;
+  column-gap: .85rem;
+  padding: .68rem 1.15rem .58rem;
+}
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-crest {
+  width: 4.7rem;
+  height: 4.7rem;
+}
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-portrait {
+  width: 4.05rem;
+  height: 5.05rem;
+}
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-established { margin-bottom: .16rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-academy { margin-top: .18rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-school::after { margin-top: .28rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-contact { margin-top: .28rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-rules { height: 6px; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-title { padding: .4rem 1.15rem .42rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-identity { padding: .22rem 0 .16rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-pupil h3 { margin-top: .08rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record { padding-top: .22rem; padding-bottom: .04rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record > .acd-sheet-kicker { margin-bottom: .16rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record thead th { padding: .2rem .26rem .14rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td,
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tfoot th,
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tfoot td {
+  padding-top: .1rem;
+  padding-bottom: .1rem;
+}
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td.is-note { line-height: 1.16; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-lower { gap: .28rem; margin-top: .22rem; margin-bottom: .2rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-scale ol { margin-top: .22rem; gap: .22rem .36rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table { margin-top: .2rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table thead th,
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table td { padding: .12rem .4rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table td.is-coco-note {
+  min-height: 0;
+  max-height: 2.15rem;
+  line-height: 1.16;
+}
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-report h3,
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-principal h3 { padding-bottom: .08rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-report p,
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-principal p {
+  margin-top: .1rem;
+  line-height: 1.18;
+}
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-report p.has-copy,
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-report p.is-blank { min-height: 1.2rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-principal p.is-blank { min-height: 1.05rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-closing { margin-top: .08rem; row-gap: .28rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-signs { margin-top: .08rem; gap: .28rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-signs > div { padding: .16rem .32rem .18rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-sign-img { height: 1.15rem; margin: .04rem 0 0; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-sign-img.is-principal-signature { height: 1.65rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-sign-line { margin: .22rem 0 .04rem; min-height: .55rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fees { margin-top: .08rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fees > div { padding: .2rem .42rem .22rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fee-list { margin-top: .16rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fee-list div { padding: .04rem 0; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fee-list .is-total { margin-top: .06rem; padding-top: .12rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-next { margin-top: .18rem; }
+article.acd-sheet.is-primary.is-lower-primary .acd-sheet-edge::after { height: 6px; margin-top: .12rem; }
 article.acd-sheet.is-primary .acd-sheet-edge::after {
   content: "";
   display: block;
@@ -2603,6 +2669,13 @@ article.acd-sheet.is-nursery-dsba .acd-nur-fees {
     min-height: .7rem;
   }
   article.acd-sheet .acd-sheet-fees { margin-top: .28rem; }
+  /* Pull the lower primary card back onto a single A4 page. */
+  article.acd-sheet.is-primary.is-lower-primary .acd-sheet-identity { margin-left: 10mm; margin-right: 10mm; }
+  article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record { padding-left: 10mm; padding-right: 10mm; }
+  article.acd-sheet.is-primary.is-lower-primary .acd-sheet-lower {
+    gap: .2rem;
+    margin: .12rem 10mm 1mm;
+  }
   article.acd-sheet .acd-sheet-qr span,
   article.acd-sheet .acd-sheet-qr svg { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   article.acd-sheet .acd-sheet-figures { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }

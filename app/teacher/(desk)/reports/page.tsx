@@ -3,6 +3,7 @@ import { AcademicsGate, Empty } from "@/components/academics/ui";
 import { groupPupils, streamOf } from "@/lib/academics";
 import { loadTermReportSittings } from "@/lib/academics-reports";
 import { loadRoll } from "@/lib/academics-roll";
+import { loadTermReportDefaults, type ReportGenerationDefault } from "@/lib/report-generation-defaults";
 import { TEACHER_BASE } from "@/lib/teacher";
 import { requireTeacher } from "@/lib/teacher-access";
 
@@ -36,7 +37,7 @@ export default async function TeacherReportsPage() {
   const campuses = [...new Set(classes.map((post) => post.campus))];
   const posts = new Set(classes.map((post) => `${post.campus}|${post.classCode}|${post.stream}`));
 
-  const [pupils, cardsQuery, sittingsPack] = await Promise.all([
+  const [pupils, cardsQuery, sittingsPack, defaultsByCampus] = await Promise.all([
     loadRoll(supabase, user.id, classCodes, campuses),
     term
       ? supabase
@@ -53,6 +54,9 @@ export default async function TeacherReportsPage() {
             error: error instanceof Error ? error.message : "Assessments could not be loaded.",
           }))
       : Promise.resolve({ sittingsByClass: {}, error: null as string | null }),
+    term
+      ? loadTermReportDefaults(supabase, term.id).catch(() => ({} as Record<string, ReportGenerationDefault>))
+      : Promise.resolve({} as Record<string, ReportGenerationDefault>),
   ]);
 
   if (sittingsPack.error) {
@@ -92,6 +96,7 @@ export default async function TeacherReportsPage() {
       groups={groupPupils(minePupils)}
       cards={cards}
       sittingsByClass={sittingsPack.sittingsByClass}
+      defaultsByCampus={defaultsByCampus}
       basePath={`${TEACHER_BASE}/reports`}
       mode="class"
     />

@@ -27,8 +27,9 @@ export {
   parseGrokBatchResponse,
   generateGrokCommentsBatch,
   applyGrokToGenerationResult,
+  resolveReportRemarks,
 } from "./grok";
-export type { GrokCommentPair, GrokLearnerRequest } from "./grok";
+export type { GrokCommentPair, GrokLearnerRequest, GrokBatchResult } from "./grok";
 export { loadActiveCommentConfig, validateConfiguration } from "./config";
 export { defaultCommentConfig } from "./defaults";
 export { parseSkillLabels, mergeActivitySkills, skillsFromJson, joinSkillNames } from "./skills";

@@ -7,7 +7,9 @@ describe("shouldExpandOtherMarkbooks", () => {
     expect(shouldExpandOtherMarkbooks(["math", "math"])).toBe(false);
   });
 
-  it("adds other subjects for a multi-subject workbook", () => {
+  it("adds other subjects for a multi-subject workbook when term sheets are included", () => {
     expect(shouldExpandOtherMarkbooks(["math", "english"])).toBe(true);
+    expect(shouldExpandOtherMarkbooks(["math", "english"], true)).toBe(true);
+    expect(shouldExpandOtherMarkbooks(["math", "english"], false)).toBe(false);
   });
 });

@@ -1,17 +1,23 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { prepareReports } from "@/app/academics_office/(desk)/actions";
+import {
+  clearReportGenerationDefault,
+  prepareReports,
+  saveReportGenerationDefault,
+} from "@/app/academics_office/(desk)/actions";
 import { DeskForm } from "@/components/academics/Form";
 import { classSection } from "@/lib/academics";
 import type { ReportSitting } from "@/lib/academics-reports";
+import {
+  applyDefaultToSittings,
+  matchesSavedDefault,
+  roundShare,
+  type ReportGenerationDefault,
+} from "@/lib/report-generation-defaults";
 import { DEFAULT_REPORT_TITLE } from "@/lib/report-title";
 
 const nf = (value: number) => value.toLocaleString("en-GB");
-
-function roundShare(value: number) {
-  return Math.round(value * 10) / 10;
-}
 
 type PrepareAction = (formData: FormData) => Promise<{ error?: string; ok?: string; href?: string }>;
 
@@ -21,6 +27,9 @@ export function GenerateReportsDialog({
   stream,
   campus,
   sittings,
+  savedDefault = null,
+  canSaveDefault = false,
+  onDefaultChange,
   defaultTitle = DEFAULT_REPORT_TITLE,
   prepareAction = prepareReports,
 }: {
@@ -29,25 +38,52 @@ export function GenerateReportsDialog({
   stream: string;
   campus?: string;
   sittings: ReportSitting[];
+  savedDefault?: ReportGenerationDefault | null;
+  canSaveDefault?: boolean;
+  onDefaultChange?: (campus: string, next: ReportGenerationDefault | null) => void;
   defaultTitle?: string;
   prepareAction?: PrepareAction;
 }) {
+  const dsba = sittings.some((row) => row.dsba);
   const [open, setOpen] = useState(false);
-  const [picked, setPicked] = useState(() => new Set(sittings.map((row) => row.key)));
-  const [order, setOrder] = useState(() => sittings.map((row) => row.key));
-  const [shares, setShares] = useState(() => Object.fromEntries(sittings.map((row) => [row.key, String(row.share)])));
-  const [title, setTitle] = useState(defaultTitle || DEFAULT_REPORT_TITLE);
+  const [picked, setPicked] = useState<Set<string>>(() =>
+    dsba ? new Set(sittings.map((row) => row.key)) : applyDefaultToSittings(sittings, savedDefault).picked,
+  );
+  const [order, setOrder] = useState<string[]>(() =>
+    dsba ? sittings.map((row) => row.key) : applyDefaultToSittings(sittings, savedDefault).order,
+  );
+  const [shares, setShares] = useState<Record<string, string>>(() =>
+    dsba
+      ? Object.fromEntries(sittings.map((row) => [row.key, String(row.share)]))
+      : applyDefaultToSittings(sittings, savedDefault).shares,
+  );
+  const [title, setTitle] = useState(
+    () => defaultTitle || (!dsba && savedDefault?.reportTitle) || DEFAULT_REPORT_TITLE,
+  );
+  const [savingDefault, setSavingDefault] = useState(false);
+  const [defaultNotice, setDefaultNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    setPicked(new Set(sittings.map((row) => row.key)));
-    setOrder(sittings.map((row) => row.key));
-    setShares(Object.fromEntries(sittings.map((row) => [row.key, String(row.share)])));
-  }, [sittings]);
+  const savedDefaultRef = useRef(savedDefault);
+  savedDefaultRef.current = savedDefault;
 
   useEffect(() => {
-    setTitle(defaultTitle || DEFAULT_REPORT_TITLE);
-  }, [defaultTitle]);
+    if (dsba) {
+      setPicked(new Set(sittings.map((row) => row.key)));
+      setOrder(sittings.map((row) => row.key));
+      setShares(Object.fromEntries(sittings.map((row) => [row.key, String(row.share)])));
+    } else {
+      const initial = applyDefaultToSittings(sittings, savedDefaultRef.current);
+      setPicked(initial.picked);
+      setOrder(initial.order);
+      setShares(initial.shares);
+    }
+    setDefaultNotice(null);
+  }, [sittings, dsba]);
+
+  useEffect(() => {
+    setTitle(defaultTitle || (!dsba && savedDefaultRef.current?.reportTitle) || DEFAULT_REPORT_TITLE);
+  }, [defaultTitle, dsba]);
 
   useEffect(() => {
     if (!open) return;
@@ -64,7 +100,6 @@ export function GenerateReportsDialog({
     };
   }, [open]);
 
-  const dsba = sittings.some((row) => row.dsba);
   const orderedSittings = useMemo(() => {
     const positions = new Map(order.map((key, index) => [key, index]));
     return [...sittings].sort((a, b) => (positions.get(a.key) ?? Infinity) - (positions.get(b.key) ?? Infinity));
@@ -79,6 +114,93 @@ export function GenerateReportsDialog({
   const ready = dsba
     ? chosen.length === 1
     : chosen.length > 0 && validShares && Math.abs(total - 100) <= 0.05;
+
+  const isMatchingDefault = useMemo(() => {
+    if (dsba || !savedDefault) return false;
+    return matchesSavedDefault(
+      {
+        title,
+        chosen: chosen.map((row, index) => ({ key: row.key, share: chosenShares[index] ?? Number.NaN })),
+      },
+      sittings,
+      savedDefault,
+    );
+  }, [dsba, savedDefault, title, chosen, chosenShares, sittings]);
+
+  function openDialog() {
+    if (!dsba) {
+      const initial = applyDefaultToSittings(sittings, savedDefault);
+      setPicked(initial.picked);
+      setOrder(initial.order);
+      setShares(initial.shares);
+      setTitle(defaultTitle || savedDefault?.reportTitle || DEFAULT_REPORT_TITLE);
+    }
+    setDefaultNotice(null);
+    setOpen(true);
+  }
+
+  function applySavedDefault() {
+    if (!savedDefault || dsba) return;
+    const applied = applyDefaultToSittings(sittings, savedDefault);
+    setPicked(applied.picked);
+    setOrder(applied.order);
+    setShares(applied.shares);
+    setTitle(savedDefault.reportTitle || DEFAULT_REPORT_TITLE);
+    setDefaultNotice(null);
+  }
+
+  async function handleSaveDefault() {
+    if (!canSaveDefault || !campus || !ready || !title.trim() || savingDefault) return;
+    setSavingDefault(true);
+    setDefaultNotice(null);
+    try {
+      const result = await saveReportGenerationDefault({
+        termId,
+        campus,
+        reportTitle: title,
+        sets: chosen.map((row, index) => ({
+          key: row.key,
+          share: roundShare(chosenShares[index] ?? 0),
+        })),
+      });
+      if (result.error) {
+        setDefaultNotice({ tone: "error", text: result.error });
+      } else {
+        if (result.saved) onDefaultChange?.(result.saved.campus, result.saved);
+        setDefaultNotice({ tone: "ok", text: result.ok || `Saved as default for ${campus}.` });
+      }
+    } catch (error) {
+      setDefaultNotice({
+        tone: "error",
+        text: error instanceof Error ? error.message : "Could not save default arrangement.",
+      });
+    } finally {
+      setSavingDefault(false);
+    }
+  }
+
+  async function handleClearDefault() {
+    const targetCampus = campus || savedDefault?.campus;
+    if (!canSaveDefault || !targetCampus || savingDefault) return;
+    setSavingDefault(true);
+    setDefaultNotice(null);
+    try {
+      const result = await clearReportGenerationDefault({ termId, campus: targetCampus });
+      if (result.error) {
+        setDefaultNotice({ tone: "error", text: result.error });
+      } else {
+        onDefaultChange?.(targetCampus, null);
+        setDefaultNotice({ tone: "ok", text: result.ok || `Cleared saved default for ${targetCampus}.` });
+      }
+    } catch (error) {
+      setDefaultNotice({
+        tone: "error",
+        text: error instanceof Error ? error.message : "Could not clear saved default.",
+      });
+    } finally {
+      setSavingDefault(false);
+    }
+  }
 
   function toggle(key: string, on: boolean) {
     setPicked((current) => {
@@ -141,7 +263,7 @@ export function GenerateReportsDialog({
 
   return (
     <>
-      <button className="rpt-btn" type="button" onClick={() => setOpen(true)} title="Choose which assessments go on the cards">
+      <button className="rpt-btn" type="button" onClick={openDialog} title="Choose which assessments go on the cards">
         Generate
       </button>
       {open ? (
@@ -184,6 +306,38 @@ export function GenerateReportsDialog({
                 />
                 <small id="rpt-generate-title-hint">Printed under the school heading, for example End of Term Report.</small>
               </label>
+              {!dsba && savedDefault ? (
+                <div className="rpt-default-bar">
+                  <span className="rpt-default-bar-copy">
+                    <i className="fa-solid fa-bookmark" aria-hidden="true" />
+                    <span>
+                      Default saved for <strong>{savedDefault.campus}</strong>
+                    </span>
+                  </span>
+                  <div className="rpt-default-bar-actions">
+                    {!isMatchingDefault ? (
+                      <button
+                        type="button"
+                        className="rpt-generate-even"
+                        onClick={applySavedDefault}
+                        disabled={savingDefault}
+                      >
+                        Apply default
+                      </button>
+                    ) : null}
+                    {canSaveDefault ? (
+                      <button
+                        type="button"
+                        className="rpt-default-clear"
+                        onClick={handleClearDefault}
+                        disabled={savingDefault}
+                      >
+                        Clear
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
               {!dsba ? (
                 <div className="rpt-generate-tools">
                   <label className="rpt-generate-all">
@@ -197,10 +351,29 @@ export function GenerateReportsDialog({
                     />
                     <span>All assessments</span>
                   </label>
-                  <button type="button" className="rpt-generate-even" onClick={spreadEven} disabled={!chosen.length}>
-                    Split evenly
-                  </button>
+                  <div className="rpt-generate-tools-actions">
+                    <button type="button" className="rpt-generate-even" onClick={spreadEven} disabled={!chosen.length}>
+                      Split evenly
+                    </button>
+                    {canSaveDefault && campus ? (
+                      <button
+                        type="button"
+                        className={`rpt-generate-even rpt-default-save${isMatchingDefault ? " is-saved" : ""}`}
+                        onClick={handleSaveDefault}
+                        disabled={!ready || !title.trim() || savingDefault || isMatchingDefault}
+                        title={`Reuse this title, order, and percentages for other classes in ${campus}`}
+                      >
+                        <i className={`fa-solid ${isMatchingDefault ? "fa-check" : "fa-bookmark"}`} aria-hidden="true" />{" "}
+                        {savingDefault ? "Saving…" : isMatchingDefault ? "Saved as default" : "Save as default"}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
+              ) : null}
+              {!dsba && defaultNotice ? (
+                <p className={`rpt-default-notice is-${defaultNotice.tone}`} role="status">
+                  {defaultNotice.text}
+                </p>
               ) : null}
               <ul className="rpt-generate-list">
                 {orderedSittings.map((row) => {

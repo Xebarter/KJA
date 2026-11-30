@@ -59,6 +59,8 @@ export type PrimaryActivityCommentUpsert = PrimaryClassCommentUpsert & {
   slot: number;
   subject_id?: string | null;
   activity_name?: string | null;
+  /** Engine-written text; only pass when supabase/0104 has been run. */
+  ai_comment?: string | null;
 };
 
 /** Store first, then card/line text. */
@@ -207,6 +209,8 @@ export async function upsertPrimaryActivityComments(
 ) {
   if (!entries.length) return;
   const now = new Date().toISOString();
+  // Every row carries ai_comment once any row does, so a bulk upsert never mixes column sets.
+  const trackAi = entries.some((entry) => entry.ai_comment !== undefined);
   const payload = entries.map((entry) => ({
     student_id: entry.student_id,
     term_id: entry.term_id,
@@ -219,6 +223,7 @@ export async function upsertPrimaryActivityComments(
     comment: trimComment(entry.comment),
     updated_at: now,
     updated_by: entry.updated_by ?? null,
+    ...(trackAi ? { ai_comment: trimComment(entry.ai_comment ?? null) } : {}),
   }));
   for (let index = 0; index < payload.length; index += 40) {
     const slice = payload.slice(index, index + 40);

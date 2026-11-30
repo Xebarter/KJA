@@ -189,7 +189,7 @@ async function upperPrimaryArtDataUris() {
   if (upperPrimaryArtReady) return upperPrimaryArtReady;
   upperPrimaryArtReady = (async () => {
     const dir = path.join(process.cwd(), "public/upper_primary_report");
-    const names = ["right.png", "bottom.png"];
+    const names = ["bottom.png"];
     const entries = await Promise.all(
       names.map(async (name) => {
         const bytes = await readFile(path.join(dir, name));

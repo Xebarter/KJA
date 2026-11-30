@@ -239,7 +239,7 @@ async function buildPicture(supabase: SupabaseClient, term: TermRow, today: stri
     previousId
       ? supabase.from("report_cards").select("student_id, overall_score").eq("term_id", previousId)
       : Promise.resolve({ data: [], error: null }),
-    supabase.from("subject_teachers").select("class_code, stream, subject_id, staff_id, teaching_staff(full_name)").eq("term_id", term.id),
+    supabase.from("subject_teachers").select("class_code, stream, subject_id, staff_id, teaching_staff(full_name)").eq("term_id", term.id).not("staff_id", "is", null),
   ]);
   const failed = [papers.error, subjects.error, schemes.error, cards.error, interventions.error, dates.error, activity.error, previous.error, assignments.error].find(Boolean);
   if (failed) throw new Error(failed.message);

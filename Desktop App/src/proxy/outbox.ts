@@ -104,6 +104,36 @@ function rememberRows(store: ProxyStore, userId: string, table: string, rows: Re
   }
 }
 
+/**
+ * A queued upsert can name a column in `columns=` that its JSON body never sends. PostgREST then writes NULL there
+ * and a NOT NULL column rejects the whole batch forever. When the error names such a column, return the same
+ * request URL without it so the column keeps its stored value (or default). Returns null when not applicable.
+ */
+export function urlWithoutNullColumn(url: string, errorBody: Buffer | string): string | null {
+  let message = "";
+  try {
+    const parsed = JSON.parse(typeof errorBody === "string" ? errorBody : errorBody.toString("utf8")) as {
+      code?: string;
+      message?: string;
+    };
+    if (parsed.code !== "23502") return null;
+    message = parsed.message || "";
+  } catch {
+    return null;
+  }
+  const column = /null value in column "([^"]+)"/.exec(message)?.[1];
+  if (!column) return null;
+  const next = new URL(url);
+  const raw = next.searchParams.get("columns");
+  if (!raw) return null;
+  const columns = raw.split(",").map((entry) => entry.trim().replace(/^"|"$/g, ""));
+  if (!columns.includes(column)) return null;
+  const kept = columns.filter((entry) => entry !== column);
+  if (kept.length) next.searchParams.set("columns", kept.map((entry) => `"${entry}"`).join(","));
+  else next.searchParams.delete("columns");
+  return next.toString();
+}
+
 export async function flushOutbox(
   store: ProxyStore,
   forward: OutboxForward,
@@ -115,12 +145,16 @@ export async function flushOutbox(
     try {
       const headers = JSON.parse(row.headers) as Record<string, string>;
       applyFreshAccessToken(store, row.user_id, headers);
-      const result = await forward({
+      let result = await forward({
         method: row.method,
         url: row.url,
         headers,
         body: row.body,
       });
+      if (!result.ok) {
+        const healed = urlWithoutNullColumn(row.url, result.body);
+        if (healed) result = await forward({ method: row.method, url: healed, headers, body: row.body });
+      }
       if (result.ok || (result.status >= 200 && result.status < 300)) {
         store.markOutbox(row.id, "done", null, row.attempts + 1);
         const table = parseRestTable(new URL(row.url).pathname);

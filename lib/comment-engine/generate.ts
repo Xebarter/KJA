@@ -154,65 +154,24 @@ function generateActivityComments(input: ReportInput, config: CommentConfig, pro
   return units;
 }
 
-/** Score neighbours to try when another subject on this report already used the exact-mark phrase. */
-function subjectScoreNeighbours(
-  score: number,
-  band: CommentBandCode,
-  bands: CommentConfig["settings"]["academic_bands"],
-  sameBandOnly: boolean,
-): number[] {
-  const ordered: number[] = [];
-  for (let distance = 0; distance <= 100; distance++) {
-    const atDistance = distance === 0 ? [score] : [score - distance, score + distance];
-    for (const candidate of atDistance) {
-      if (candidate < 1 || candidate > 100) continue;
-      if (sameBandOnly && classifyPercentage(candidate, bands) !== band) continue;
-      ordered.push(candidate);
-    }
-  }
-  return ordered;
-}
-
-function pickUnusedSubjectTemplate(
+/**
+ * Pick a short subject teacher's comment for the pupil's band.
+ * Prefers a phrase not already used on this report so neighbouring subjects read differently.
+ */
+function pickSubjectTemplate(
   input: ReportInput,
   config: CommentConfig,
   subjectId: string,
-  score: number,
   band: CommentBandCode,
   usedTexts: Set<string>,
-): { template: CommentTemplate; via: string } | null {
-  const bands = config.settings.academic_bands;
-  const tryScores = (scores: number[], requireUnused: boolean) => {
-    for (const candidate of scores) {
-      const options = filterTemplates(config.templates, { type: "subject_teacher", group: `score_${candidate}` }).filter(
-        (row) => !requireUnused || !usedTexts.has(row.template_text),
-      );
-      // Closest unused neighbour first - do not mix every distance into one pool.
-      if (!options.length) continue;
-      const picked = pickTemplate(options, seedFor(input, `subject:${subjectId}:score_${candidate}`, config.version));
-      if (picked) return { template: picked, via: `score_${candidate}` };
-    }
-    return null;
-  };
-
-  // 1) Exact mark, then same-band neighbours, skipping phrases already used on this report.
-  const sameBand = tryScores(subjectScoreNeighbours(score, band, bands, true), true);
-  if (sameBand) return sameBand;
-  // 2) Any nearby unused phrase if the band is exhausted (many identical marks).
-  const anyBand = tryScores(subjectScoreNeighbours(score, band, bands, false), true);
-  if (anyBand) return anyBand;
-  // 3) Fall back to exact / band phrase even if duplicated.
-  const exact = tryScores([score], false);
-  if (exact) return exact;
-  const bandPool = filterTemplates(config.templates, { type: "subject_teacher", band }).filter(
-    (row) => !row.template_group?.startsWith("score_"),
-  );
-  const bandTemplate = pickTemplate(bandPool, seedFor(input, `subject:${subjectId}:band:${band}`, config.version));
-  return bandTemplate ? { template: bandTemplate, via: `band ${band}` } : null;
+): CommentTemplate | null {
+  const pool = filterTemplates(config.templates, { type: "subject_teacher", band });
+  const fresh = pool.filter((row) => !usedTexts.has(row.template_text));
+  return pickTemplate(fresh.length ? fresh : pool, seedFor(input, `subject:${subjectId}:${band}`, config.version));
 }
 
 function generateSubjectComments(input: ReportInput, config: CommentConfig, profile: PerformanceProfile): GeneratedUnit[] {
-  const exact = config.settings.subject_teacher.exact_words;
+  const { min_words, max_words } = config.settings.subject_teacher;
   const units: GeneratedUnit[] = [];
   const usedTexts = new Set<string>();
   const subjects = [...input.subjects].sort((a, b) => a.sortOrder - b.sortOrder || a.subjectId.localeCompare(b.subjectId));
@@ -239,20 +198,20 @@ function generateSubjectComments(input: ReportInput, config: CommentConfig, prof
       continue;
     }
     const score = Math.min(100, Math.max(1, Math.round(subject.percent)));
-    const picked = pickUnusedSubjectTemplate(input, config, subject.subjectId, score, band, usedTexts);
-    if (!picked) {
-      units.push(fail("subject_teacher", subject.subjectId, `No two-word template for mark ${score}.`));
+    const template = pickSubjectTemplate(input, config, subject.subjectId, band, usedTexts);
+    if (!template) {
+      units.push(fail("subject_teacher", subject.subjectId, `No subject teacher's comment for band ${band}.`));
       continue;
     }
     const rendered = renderTemplate(
-      picked.template.template_text,
+      template.template_text,
       buildPlaceholders({ firstName: input.firstName, sex: input.sex, profile }),
     );
     if (rendered.error) {
       units.push(fail("subject_teacher", subject.subjectId, rendered.error));
       continue;
     }
-    const validation = validateComment(rendered.text, { exactWords: exact });
+    const validation = validateComment(rendered.text, { minWords: min_words, maxWords: max_words });
     if (validation.ok && rendered.text) usedTexts.add(rendered.text);
     units.push(
       unit({
@@ -261,8 +220,8 @@ function generateSubjectComments(input: ReportInput, config: CommentConfig, prof
         text: validation.ok ? rendered.text : null,
         status: validation.ok ? "draft" : "failed",
         ruleIds: [],
-        templateIds: [picked.template.id],
-        explanation: `Subject mark ${score} via ${picked.via}${picked.via === `score_${score}` ? "" : " (avoided duplicate)"}.`,
+        templateIds: [template.id],
+        explanation: `Subject mark ${score} → ${band} comment.`,
         validation,
       }),
     );

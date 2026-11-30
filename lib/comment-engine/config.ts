@@ -118,5 +118,5 @@ export function validateConfiguration(config: CommentConfig): string[] {
 }
 
 export function settingsPreview(settings: CommentSettings): string {
-  return `${settings.academic_bands.length} academic bands · subject ${settings.subject_teacher.exact_words} words · head ${settings.headteacher.exact_words} words`;
+  return `${settings.academic_bands.length} academic bands · subject ${settings.subject_teacher.min_words}–${settings.subject_teacher.max_words} words · head ${settings.headteacher.exact_words} words`;
 }

@@ -261,6 +261,12 @@ export function num(value: unknown) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** Nearest whole number for a mark printed or stored on a report card. */
+export function roundReportMark(value: unknown) {
+  const parsed = num(value);
+  return parsed === null ? null : Math.round(parsed);
+}
+
 export type ScaleBand = { label: string; min: number; max: number };
 
 /** The scale printed on a report card when a class has not frozen its own rules. */

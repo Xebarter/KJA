@@ -209,7 +209,7 @@ export async function loadMarksheetExportPayload(input: {
   }
 
   const loadedRows = ((papersQuery.data || []) as PaperRow[]).filter(
-    (paper) => !campus || operationalCampus(paper.campus) === campus,
+    (paper) => (!campus || operationalCampus(paper.campus) === campus) && sittingPaper(paper).kind !== "cocurricular",
   );
   const assessmentLabels = new Map(
     sittings.map((sitting) => [

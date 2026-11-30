@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { CampusFilter } from "@/components/academics/CampusFilter";
+import { CocurricularTermSheet } from "@/components/academics/CocurricularTermSheet";
+import { DisciplineClubsSheet } from "@/components/academics/DisciplineClubsSheet";
 import { DevelopmentalMarksheetDesk } from "@/components/academics/DevelopmentalMarksheetDesk";
 import { MarksheetDesk, type MarksheetPupil, type MarksheetStatus, type MarksheetSubject } from "@/components/academics/MarksheetDesk";
 import { AcademicsGate, Empty } from "@/components/academics/ui";
@@ -12,22 +14,29 @@ import {
 import {
   ACADEMICS_BASE,
   bandMidpoint,
+  behaviorRatingForConduct,
   classLabel,
   classSection,
   groupPupils,
   kindLabel,
   loadCurrentTerm,
+  mapSubject,
   markbookClosed,
   num,
   streamFromQuery,
   streamOf,
   streamQuery,
+  subjectFits,
   type BandRow,
 } from "@/lib/academics";
 import { openAcademics } from "@/lib/academics-access";
+import { ensureOtherMarkbooks } from "@/lib/academics-other-papers";
 import { loadRoll } from "@/lib/academics-roll";
 import { CAMPUS_OPTIONS, operationalCampus } from "@/lib/campuses";
-import { marksheetHref, readMarksheetQuery, sittingColumns, type SittingPaper } from "@/lib/marksheet";
+import { skillsFromJson } from "@/lib/comment-engine/skills";
+import { marksheetHref, readCombinedMarksheetQuery, readMarksheetQuery, sittingColumns, sittingKey, type SittingPaper } from "@/lib/marksheet";
+import { primaryActivityCommentMapForTerm } from "@/lib/primary-report-comments";
+import { disciplineSchemaMissing, loadTermDisciplineMap } from "@/lib/term-discipline";
 import {
   groupSkillsByDomain,
   loadDivisionCatalogue,
@@ -35,7 +44,7 @@ import {
   nurseryDivision,
 } from "@/lib/nursery-dsba";
 import { fetchAll, isUuid } from "@/lib/students";
-import { normalizeSubjectKind } from "@/lib/subject-kind";
+import { isCocurricularSubject, normalizeSubjectKind } from "@/lib/subject-kind";
 import "../../../../teacher/(desk)/marksheet/marksheet.css";
 
 export const metadata = { title: "Marksheet" };
@@ -61,7 +70,18 @@ type PaperRow = {
   subjects: { name?: string; sort_order?: number | string; kind?: string | null } | { name?: string; sort_order?: number | string; kind?: string | null }[] | null;
 };
 
-type ScoreRow = { assessment_id: string; student_id: string; score: number | string | null; missed: boolean };
+type ScoreRow = { assessment_id: string; student_id: string; score: number | string | null; missed: boolean; skills?: unknown };
+
+function acquiredSkills(raw: unknown) {
+  return skillsFromJson(raw).filter((skill) => skill.acquired).map((skill) => skill.label);
+}
+
+function savedMark(mark: { score: number | null; missed: boolean; skills: string[] } | undefined) {
+  const skills = mark?.skills || [];
+  if (!mark || (!mark.missed && mark.score === null)) return { score: null, missed: false, bandId: "", skills };
+  if (mark.missed) return { score: null, missed: true, bandId: "", skills };
+  return { score: mark.score ?? 0, missed: false, bandId: "", skills };
+}
 
 function shortDay(iso: string | null) {
   if (!iso) return "Date not set";
@@ -113,7 +133,7 @@ function BackLink({ href }: { href: string }) {
 export default async function MarksheetPage({
   searchParams,
 }: {
-  searchParams: Promise<{ name?: string; kind?: string; held?: string; class?: string; stream?: string; combine?: string; dsba?: string; campus?: string }>;
+  searchParams: Promise<{ name?: string; kind?: string; held?: string; class?: string; stream?: string; combine?: string; dsba?: string; campus?: string; list?: string; mode?: string; s?: string | string[]; sheet?: string }>;
 }) {
   const query = await searchParams;
   const opened = await openAcademics();
@@ -245,7 +265,7 @@ export default async function MarksheetPage({
       );
       if (match) selectedId = match.id;
     }
-    if (!selectedId && sittings.length === 1) selectedId = sittings[0].id;
+    if (!selectedId && query.list !== "1" && sittings.length === 1) selectedId = sittings[0].id;
 
     if (selectedId) {
       const paper = dsbaRows.find((row) => row.id === selectedId);
@@ -350,7 +370,7 @@ export default async function MarksheetPage({
             heldLabel: shortDay(paper.held_on),
             termLabel: term.label,
           }}
-          closeHref={sittings.length > 1 ? classListHref : allPapersHref}
+          closeHref={`${classListHref}&list=1`}
           exportHref={`${PATH}/export?${exportParams.toString()}`}
           allowExport
         />
@@ -380,7 +400,222 @@ export default async function MarksheetPage({
   const classListParams = new URLSearchParams({ class: classCode, stream: streamQuery(stream) });
   if (selectedCampus) classListParams.set("campus", selectedCampus);
   const classListHref = `${PATH}?${classListParams.toString()}`;
-  if (!parsed) {
+  const disciplineHref = `${classListHref}&sheet=discipline`;
+  const cocurricularHref = `${classListHref}&sheet=cocurricular`;
+  const multi = readCombinedMarksheetQuery({
+    mode: query.mode,
+    classCode,
+    stream: streamQuery(stream),
+    sittings: query.s,
+  });
+  if (!parsed && !multi && query.sheet === "cocurricular") {
+    if (office) {
+      try {
+        await ensureOtherMarkbooks(supabase, term.id, user.id);
+      } catch {
+        /* Continue with available papers. */
+      }
+    }
+    const [roll, subjectsQuery, papersQuery] = await Promise.all([
+      loadRoll(supabase, user.id, [classCode], selectedCampus ? [selectedCampus] : office ? campuses : undefined),
+      supabase
+        .from("subjects")
+        .select("id, code, name, section, kind, sort_order, applies_from, applies_to, active, default_skills")
+        .eq("active", true),
+      supabase
+        .from("assessments")
+        .select("id, subject_id, stream, campus, name, kind, max_score, weight, held_on, status, subjects(name, sort_order, kind)")
+        .eq("term_id", term.id)
+        .eq("class_code", classCode)
+        .eq("stream", stream),
+    ]);
+    if (subjectsQuery.error) return <AcademicsGate title="Marksheet" state={{ notice: "schema", message: subjectsQuery.error.message }} />;
+    if (papersQuery.error) return <AcademicsGate title="Marksheet" state={{ notice: "schema", message: papersQuery.error.message }} />;
+
+    const roster = roll.filter(
+      (pupil) =>
+        pupil.class_code === classCode &&
+        streamOf(pupil.stream) === stream &&
+        (!selectedCampus || operationalCampus(pupil.campus) === selectedCampus),
+    );
+    const activeCampus = selectedCampus || roster[0]?.campus || "Kitante";
+    const catalogue = ((subjectsQuery.data || []) as Record<string, unknown>[]).map(mapSubject);
+    const otherSubjects = catalogue
+      .filter((subject) => subject.active && subjectFits(subject, classCode) && isCocurricularSubject(subject))
+      .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+    const slotBySubject = new Map(otherSubjects.map((subject, index) => [subject.id, index + 1]));
+    const otherIds = new Set(otherSubjects.map((subject) => subject.id));
+
+    const classPapers = ((papersQuery.data || []) as PaperRow[])
+      .filter(
+        (paper) =>
+          streamOf(paper.stream) === stream &&
+          operationalCampus(paper.campus) === operationalCampus(activeCampus) &&
+          otherIds.has(String(paper.subject_id)),
+      )
+      .sort((a, b) => (b.held_on || "").localeCompare(a.held_on || "") || b.name.localeCompare(a.name));
+
+    const paperIds = classPapers.map((paper) => paper.id);
+    const [scoreRows, activityComments] = await Promise.all([
+      paperIds.length
+        ? fetchAll<ScoreRow>((from, to) =>
+            supabase
+              .from("assessment_scores")
+              .select("assessment_id, student_id, score, missed, skills")
+              .in("assessment_id", paperIds)
+              .order("assessment_id")
+              .range(from, to),
+          ).catch(() => [] as ScoreRow[])
+        : Promise.resolve([] as ScoreRow[]),
+      roster.length
+        ? primaryActivityCommentMapForTerm(supabase, term.id, roster.map((pupil) => pupil.id)).catch(
+            () => new Map<string, string>(),
+          )
+        : Promise.resolve(new Map<string, string>()),
+    ]);
+
+    const scoreMap = new Map(
+      scoreRows.map((row) => [
+        `${row.assessment_id}|${row.student_id}`,
+        { score: num(row.score), missed: Boolean(row.missed), skills: acquiredSkills(row.skills) },
+      ]),
+    );
+    const papersBySubject = new Map<string, PaperRow[]>();
+    for (const paper of classPapers) {
+      const list = papersBySubject.get(String(paper.subject_id)) || [];
+      list.push(paper);
+      papersBySubject.set(String(paper.subject_id), list);
+    }
+
+    const cocoSubjects = otherSubjects.map((subject) => {
+      const mine = papersBySubject.get(subject.id) || [];
+      const openPapers = mine.filter((paper) => !markbookClosed(paper.status));
+      return {
+        subjectId: subject.id,
+        name: subject.name,
+        maxScore: num(mine[0]?.max_score) ?? 100,
+        slot: slotBySubject.get(subject.id) ?? null,
+        skills: subject.default_skills || [],
+        openPaperIds: openPapers.map((paper) => paper.id),
+        locked: mine.length > 0 && openPapers.length === 0,
+      };
+    });
+
+    const cocoPupils = roster.map((pupil) => {
+      const entries: Record<string, { score: string; missed: boolean; skills: string[]; freeSkills: string; comment: string }> = {};
+      for (const subject of otherSubjects) {
+        const mine = papersBySubject.get(subject.id) || [];
+        // Prefer the newest sitting that already has a mark or skill entry.
+        let pickedScore: { score: number | null; missed: boolean; skills: string[] } | undefined;
+        for (const paper of mine) {
+          const hit = scoreMap.get(`${paper.id}|${pupil.id}`);
+          if (hit && (hit.score !== null || hit.missed || hit.skills.length)) {
+            pickedScore = hit;
+            break;
+          }
+        }
+        const slot = slotBySubject.get(subject.id);
+        const comment = slot ? activityComments.get(`${pupil.id}|${slot}`) || "" : "";
+        const taught = subject.default_skills || [];
+        const savedSkills = pickedScore?.skills || [];
+        entries[subject.id] = {
+          score: pickedScore?.score !== null && pickedScore?.score !== undefined ? String(pickedScore.score) : "",
+          missed: Boolean(pickedScore?.missed),
+          skills: taught.length ? savedSkills : [],
+          freeSkills: taught.length ? "" : savedSkills.join(", "),
+          comment,
+        };
+      }
+      return {
+        id: pupil.id,
+        name: pupil.full_name,
+        number: pupil.student_number || "",
+        photoPath: pupil.photo_path,
+        entries,
+      };
+    });
+
+    return (
+      <>
+        {campusFilter}
+        <CocurricularTermSheet
+          subjects={cocoSubjects}
+          pupils={cocoPupils}
+          office={office}
+          closeHref={classListHref}
+          classLabel={classLabel(classCode, stream, selectedCampus)}
+          termLabel={term.label}
+          termId={term.id}
+          classCode={classCode}
+          stream={stream}
+          campus={activeCampus}
+        />
+      </>
+    );
+  }
+  if (!parsed && !multi && query.sheet === "discipline") {
+    const roster = (await loadRoll(supabase, user.id, [classCode], selectedCampus ? [selectedCampus] : office ? campuses : undefined)).filter(
+      (pupil) => pupil.class_code === classCode && streamOf(pupil.stream) === stream && (!selectedCampus || operationalCampus(pupil.campus) === selectedCampus),
+    );
+    let stored = new Map<string, { conduct: string | null; clubs: string | null }>();
+    let storeMissing = false;
+    try {
+      stored = await loadTermDisciplineMap(supabase, term.id, roster.map((pupil) => pupil.id));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!disciplineSchemaMissing(message)) return <AcademicsGate title="Marksheet" state={{ notice: "schema", message }} />;
+      storeMissing = true;
+    }
+    const cards = new Map<string, { conduct: string | null; clubs: string | null }>();
+    if (roster.length) {
+      const withClubs = await supabase.from("report_cards").select("student_id, conduct, clubs").eq("term_id", term.id).in("student_id", roster.map((pupil) => pupil.id));
+      const cardQuery = withClubs.error && /clubs/i.test(withClubs.error.message)
+        ? await supabase.from("report_cards").select("student_id, conduct").eq("term_id", term.id).in("student_id", roster.map((pupil) => pupil.id))
+        : withClubs;
+      if (cardQuery.error && !/report_cards/i.test(cardQuery.error.message)) {
+        return <AcademicsGate title="Marksheet" state={{ notice: "schema", message: cardQuery.error.message }} />;
+      }
+      for (const row of cardQuery.data || []) {
+        const record = row as { student_id?: string; conduct?: string | null; clubs?: string | null };
+        if (!record.student_id) continue;
+        cards.set(String(record.student_id), {
+          conduct: typeof record.conduct === "string" && record.conduct.trim() ? record.conduct.trim() : null,
+          clubs: typeof record.clubs === "string" && record.clubs.trim() ? record.clubs.trim() : null,
+        });
+      }
+    }
+    return (
+      <>
+        {campusFilter}
+        <DisciplineClubsSheet
+          office={office}
+          storeMissing={storeMissing}
+          closeHref={classListHref}
+          classLabel={classLabel(classCode, stream, selectedCampus)}
+          termLabel={term.label}
+          termId={term.id}
+          classCode={classCode}
+          stream={stream}
+          campus={selectedCampus || roster[0]?.campus || "Kitante"}
+          pupils={roster.map((pupil) => {
+            const saved = stored.get(pupil.id);
+            const card = cards.get(pupil.id);
+            const conduct = saved?.conduct || (!saved && card?.conduct) || null;
+            const clubs = saved?.clubs || (!saved && card?.clubs) || "";
+            return {
+              id: pupil.id,
+              name: pupil.full_name,
+              number: pupil.student_number || "",
+              photoPath: pupil.photo_path,
+              code: behaviorRatingForConduct(conduct) || "",
+              clubs: clubs || "",
+            };
+          })}
+        />
+      </>
+    );
+  }
+  if (!parsed && !multi) {
     const papersQuery = await supabase
       .from("assessments")
       .select("id, subject_id, stream, campus, name, kind, max_score, weight, held_on, status, subjects(name, sort_order, kind)")
@@ -395,11 +630,16 @@ export default async function MarksheetPage({
       if (!wantedCampus) return true;
       return operationalCampus(paper.campus) === wantedCampus;
     });
+    const cocurricularSubjectIds = new Set<string>();
     const sittingsMap = new Map<
       string,
       { key: string; name: string; kind: string; heldOn: string; kindLabel: string; heldLabel: string; subjects: number; open: number; href: string }
     >();
     for (const paper of allPapers) {
+      if (sittingPaper(paper).kind === "cocurricular") {
+        cocurricularSubjectIds.add(String(paper.subject_id));
+        continue;
+      }
       const heldOn = paper.held_on || "";
       const key = `${paper.name}\u001f${paper.kind}\u001f${heldOn}`;
       const existing = sittingsMap.get(key);
@@ -446,9 +686,131 @@ export default async function MarksheetPage({
         basePath={PATH}
         sittings={sittings}
         classesHref={classesHref}
+        cocurricularHref={cocurricularHref}
+        cocurricularCount={cocurricularSubjectIds.size}
+        disciplineHref={disciplineHref}
         kicker={LANDING.kicker}
         kickerIcon={LANDING.kickerIcon}
       />
+      </>
+    );
+  }
+  if (multi) {
+    const papersQuery = await supabase
+      .from("assessments")
+      .select("id, subject_id, stream, campus, name, kind, max_score, weight, held_on, status, subjects(name, sort_order, kind)")
+      .eq("term_id", term.id)
+      .eq("class_code", classCode)
+      .eq("stream", stream);
+    if (papersQuery.error) return <AcademicsGate title="Marksheet" state={{ notice: "schema", message: papersQuery.error.message }} />;
+    const sittingOrder = new Map(multi.sittings.map((sitting, index) => [sittingKey(sitting), index]));
+    const sittingMeta = new Map(multi.sittings.map((sitting) => [sittingKey(sitting), sitting]));
+    const loaded = ((papersQuery.data || []) as PaperRow[])
+      .filter((paper) => streamOf(paper.stream) === stream && (!wantedCampus || operationalCampus(paper.campus) === wantedCampus))
+      .map((paper) => ({ paper: sittingPaper(paper), key: `${paper.name}\u001f${paper.kind}\u001f${paper.held_on || ""}` }))
+      .filter((entry) => entry.paper.kind !== "cocurricular" && sittingOrder.has(entry.key))
+      .sort((a, b) => (sittingOrder.get(a.key) ?? 0) - (sittingOrder.get(b.key) ?? 0) || a.paper.sort - b.paper.sort || a.paper.name.localeCompare(b.paper.name));
+    const sheetLabel = classLabel(classCode, stream, selectedCampus);
+    if (!loaded.length) {
+      return (
+        <>
+          {campusFilter}
+          <div className="app-page ofc-page asm-page msh-page">
+            <PageHeader kicker="Assessment" icon="fa-table-cells" title={sheetLabel} description={<>{term.label}. These assessments are not on the list for this class.</>} actions={<Link className="admin-hero-btn" href={classListHref}>Marksheets</Link>} />
+            <Empty title="This marksheet is not on the list"><BackLink href={classListHref} /></Empty>
+          </div>
+        </>
+      );
+    }
+    const roll = await loadRoll(supabase, user.id, [classCode], selectedCampus ? [selectedCampus] : office ? campuses : undefined);
+    const roster = roll.filter((pupil) => pupil.class_code === classCode && streamOf(pupil.stream) === stream && (!selectedCampus || operationalCampus(pupil.campus) === selectedCampus));
+    const taughtQuery = !office && staffId
+      ? await supabase.from("subject_teachers").select("subject_id, stream").eq("term_id", term.id).eq("class_code", classCode).eq("staff_id", staffId)
+      : { data: [] as { subject_id: string; stream: string | null }[], error: null };
+    if (taughtQuery.error) return <AcademicsGate title="Marksheet" state={{ notice: "schema", message: taughtQuery.error.message }} />;
+    const taught = new Set((taughtQuery.data || []).flatMap((row) => streamOf(row.stream) === stream ? [String(row.subject_id)] : []));
+    const canEdit = (paper: SittingPaper) => !markbookClosed(paper.status) && (office || taught.has(paper.subjectId));
+    const scores = await fetchAll<ScoreRow>((from, to) =>
+      supabase.from("assessment_scores").select("assessment_id, student_id, score, missed, skills").in("assessment_id", loaded.map((entry) => entry.paper.id)).order("assessment_id").range(from, to),
+    );
+    const saved = new Map(scores.map((score) => [`${score.assessment_id}|${score.student_id}`, { score: num(score.score), missed: Boolean(score.missed), skills: acquiredSkills(score.skills) }]));
+    const subjects: MarksheetSubject[] = loaded.map(({ paper, key }) => {
+      const sitting = sittingMeta.get(key);
+      const groupLabel = sitting ? `${sitting.name} · ${shortDay(sitting.held || null)}` : paper.name;
+      return {
+        id: paper.id,
+        subjectId: paper.subjectId,
+        name: paper.name,
+        href: `${ACADEMICS_BASE}/assessments/${paper.id}`,
+        status: sheetStatus(paper.status),
+        maxScore: paper.maxScore,
+        weight: paper.weight,
+        locked: markbookClosed(paper.status),
+        editable: canEdit(paper),
+        kind: paper.kind || "core",
+        groupKey: key,
+        groupLabel,
+      };
+    });
+    const pupils: MarksheetPupil[] = roster.map((pupil, rollIndex) => ({
+      id: pupil.id,
+      name: pupil.full_name,
+      number: pupil.student_number || "",
+      photoPath: pupil.photo_path,
+      href: `${ACADEMICS_BASE}/students/${pupil.id}`,
+      roll: rollIndex,
+      stream: streamOf(pupil.stream),
+      papers: loaded.map(({ paper }) => ({
+        id: paper.id,
+        status: sheetStatus(paper.status),
+        locked: markbookClosed(paper.status),
+        editable: canEdit(paper),
+        maxScore: paper.maxScore,
+        weight: paper.weight,
+      })),
+      marks: loaded.map(({ paper }) => savedMark(saved.get(`${paper.id}|${pupil.id}`))),
+    }));
+    if (!roster.length) {
+      return (
+        <>
+          {campusFilter}
+          <div className="app-page ofc-page asm-page msh-page">
+            <PageHeader kicker="Assessment" icon="fa-table-cells" title={sheetLabel} description={<>{multi.sittings.length} assessments · {term.label}</>} actions={<Link className="admin-hero-btn" href={classListHref}>Marksheets</Link>} />
+            <Empty title="No pupils in this class" />
+          </div>
+        </>
+      );
+    }
+    return (
+      <>
+        {campusFilter}
+        <MarksheetDesk
+          subjects={subjects}
+          pupils={pupils}
+          office={office}
+          nursery={false}
+          streamCount={1}
+          bands={[]}
+          closeHref={classListHref}
+          heading={{
+            classLabel: sheetLabel,
+            kindLabel: "Combined",
+            heldLabel: `${multi.sittings.length} assessments`,
+            termLabel: term.label,
+          }}
+          identity={{
+            termId: term.id,
+            name: multi.sittings.map((sitting) => sitting.name).join(" · "),
+            kind: multi.sittings[0]?.kind || "endterm",
+            heldOn: "",
+            classCode,
+            stream,
+            combine: false,
+            campus: selectedCampus || undefined,
+            combined: true,
+            sittings: multi.sittings.map((sitting) => ({ name: sitting.name, kind: sitting.kind, heldOn: sitting.held })),
+          }}
+        />
       </>
     );
   }
@@ -481,7 +843,10 @@ export default async function MarksheetPage({
   );
   const streamCount = new Set(classRoll.map((pupil) => streamOf(pupil.stream))).size;
   const combined = combineRequested && streamCount > 1;
-  const loaded = ((papersQuery.data || []) as PaperRow[]).map(sittingPaper).sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name) || a.stream.localeCompare(b.stream) || a.id.localeCompare(b.id));
+  const loaded = ((papersQuery.data || []) as PaperRow[])
+    .map(sittingPaper)
+    .filter((paper) => paper.kind !== "cocurricular")
+    .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name) || a.stream.localeCompare(b.stream) || a.id.localeCompare(b.id));
   const papers = combined ? loaded : loaded.filter((paper) => paper.stream === stream);
   const label = combined ? classLabel(classCode, undefined, selectedCampus) : classLabel(classCode, stream, selectedCampus);
   if (!papers.length) {
@@ -516,9 +881,9 @@ export default async function MarksheetPage({
   }));
   const canEdit = (paper: SittingPaper) => !markbookClosed(paper.status) && (office || taught.has(combined ? `${paper.stream}|${paper.subjectId}` : paper.subjectId));
   const scores = await fetchAll<ScoreRow>((from, to) =>
-    supabase.from("assessment_scores").select("assessment_id, student_id, score, missed").in("assessment_id", papers.map((paper) => paper.id)).order("assessment_id").range(from, to),
+    supabase.from("assessment_scores").select("assessment_id, student_id, score, missed, skills").in("assessment_id", papers.map((paper) => paper.id)).order("assessment_id").range(from, to),
   );
-  const saved = new Map(scores.map((score) => [`${score.assessment_id}|${score.student_id}`, { score: num(score.score), missed: Boolean(score.missed) }]));
+  const saved = new Map(scores.map((score) => [`${score.assessment_id}|${score.student_id}`, { score: num(score.score), missed: Boolean(score.missed), skills: acquiredSkills(score.skills) }]));
   const bands: BandRow[] = [];
   const subjects: MarksheetSubject[] = columns.map((column) => {
     const statuses = column.papers.map((paper) => sheetStatus(paper.status));
@@ -557,12 +922,11 @@ export default async function MarksheetPage({
         weight: paper.weight,
       } : { id: "", status: "open" as const, locked: false, editable: false, maxScore: 0, weight: 0 }),
       marks: cells.map((paper) => {
-        if (!paper) return { score: null, missed: false, bandId: "" };
+        if (!paper) return { score: null, missed: false, bandId: "", skills: [] as string[] };
         const mark = saved.get(`${paper.id}|${pupil.id}`);
-        if (!mark || (!mark.missed && mark.score === null)) return { score: null, missed: false, bandId: "" };
-        if (mark.missed) return { score: null, missed: true, bandId: "" };
-        const score = mark.score ?? 0;
-        return { score, missed: false, bandId: nursery ? bandFor(bands, score)?.id || "" : "" };
+        const next = savedMark(mark);
+        if (nursery && next.score !== null && !next.missed) next.bandId = bandFor(bands, next.score)?.id || "";
+        return next;
       }),
     };
   });
@@ -597,6 +961,7 @@ export default async function MarksheetPage({
         termLabel: term.label,
       }}
       identity={{ termId: term.id, name, kind, heldOn: held, classCode, stream, combine: combined, campus: selectedCampus || undefined }}
+      closeHref={classListHref}
     />
     </>
   );

@@ -26,7 +26,7 @@ export type CommentSettings = {
   strength_min_band: CommentBandCode;
   support_max_band: CommentBandCode;
   cocurricular: { min_words: number; max_words: number; exact_sentences: number; require_first_name: boolean };
-  subject_teacher: { exact_words: number };
+  subject_teacher: { min_words: number; max_words: number };
   class_teacher: { exact_sentences: number };
   headteacher: { exact_words: number };
   require_subject_comments: boolean;
