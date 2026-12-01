@@ -7,6 +7,7 @@ import {
   type SheetSkillLine,
 } from "@/components/academics/ReportSheet";
 import { classLabel, DEFAULT_GRADE_SCALE, formatShare, roundReportMark } from "@/lib/academics";
+import { academicRecordTeacherComment } from "@/lib/comment-engine/subject-teacher-comments";
 import {
   nurseryAgeLabel,
   nurseryDomainImagePath,
@@ -220,6 +221,7 @@ export function OnlineReport({
             <ul className="kor-subjects">
               {card.lines.map((line) => {
                 const tone = toneClass(line.grade, line.score);
+                const teacherComment = academicRecordTeacherComment(line.score, line.teacher_comment, nursery);
                 return (
                   <li key={line.subject_id} className={`kor-subject ${tone}`}>
                     <div className="kor-subject-top">
@@ -249,7 +251,7 @@ export function OnlineReport({
                       </dl>
                     ) : null}
 
-                    {line.teacher_comment ? <p className="kor-note">{line.teacher_comment}</p> : null}
+                    {teacherComment ? <p className="kor-note">{teacherComment}</p> : null}
                     {line.teacher_initials ? <p className="kor-initials">{line.teacher_initials}</p> : null}
                   </li>
                 );

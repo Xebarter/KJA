@@ -19,6 +19,7 @@ import {
   type ScaleBand,
 } from "@/lib/academics";
 import { operationalCampus } from "@/lib/campuses";
+import { academicRecordTeacherComment } from "@/lib/comment-engine/subject-teacher-comments";
 import { nurseryCommentMapForTerm, resolveNurseryClassTeacherComment } from "@/lib/nursery-class-comments";
 import { formatReportDate, formatReportMoney, loadClassClosing } from "@/lib/report-closing";
 import { reportOnlineUrl } from "@/lib/report-link";
@@ -1041,6 +1042,7 @@ export async function buildReportCardsPdf(
           if (column.key === "total") return input.nursery ? formatScore(line.score, true) : formatMark(line.score);
           if (column.key === "progress" || column.key === "grade") return line.grade || "-";
           if (column.key === "initials") return line.teacher_initials || "";
+          if (column.key === "comment") return academicRecordTeacherComment(line.score, line.teacher_comment, input.nursery);
           return line.teacher_comment || "";
         });
         const rowTop = y;

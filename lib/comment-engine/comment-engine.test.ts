@@ -3,7 +3,7 @@ import { buildPerformanceProfile } from "./analyse";
 import { classifyPercentage, DEFAULT_SETTINGS } from "./bands";
 import { defaultCommentConfig } from "./defaults";
 import { generateCommentsForReport } from "./generate";
-import { SUBJECT_TEACHER_COMMENTS } from "./subject-teacher-comments";
+import { SUBJECT_TEACHER_SCALE, academicRecordTeacherComment, subjectTeacherComment } from "./subject-teacher-comments";
 import { buildSamplePreview } from "./preview";
 import { learnerFirstName } from "./names";
 import type { ReportInput } from "./types";
@@ -120,7 +120,7 @@ describe("analysis", () => {
 describe("generateCommentsForReport", () => {
   const config = defaultCommentConfig();
 
-  it("gives every mark from 1 to 100 a short teacher's comment from its band", () => {
+  it("gives every mark from 1 to 100 the teacher's comment for its range", () => {
     for (let mark = 1; mark <= 100; mark++) {
       const result = generateCommentsForReport(
         sampleInput({
@@ -140,15 +140,13 @@ describe("generateCommentsForReport", () => {
         config,
       );
       const subject = result.units.find((unit) => unit.commentType === "subject_teacher" && unit.text);
-      const band = classifyPercentage(mark, DEFAULT_SETTINGS.academic_bands)!;
-      expect(subject?.text).toBeTruthy();
+      expect(subject?.text).toBe(subjectTeacherComment(mark));
       expect(countWords(subject!.text!)).toBeGreaterThanOrEqual(1);
       expect(countWords(subject!.text!)).toBeLessThanOrEqual(2);
-      expect(SUBJECT_TEACHER_COMMENTS[band as keyof typeof SUBJECT_TEACHER_COMMENTS]).toContain(subject!.text);
     }
   });
 
-  it("uses plain band remarks such as Excellent, Very good, Good work, Fair progress and Outstanding", () => {
+  it("uses Outstanding, Excellent, Very Good, Good, Quite Good, Fair and Improve", () => {
     const pick = (mark: number) =>
       generateCommentsForReport(
         sampleInput({
@@ -157,17 +155,37 @@ describe("generateCommentsForReport", () => {
         }),
         defaultCommentConfig(),
       ).units.find((unit) => unit.commentType === "subject_teacher" && unit.text)?.text;
-    expect(SUBJECT_TEACHER_COMMENTS.excellent).toEqual(expect.arrayContaining(["Excellent", "Outstanding"]));
-    expect(SUBJECT_TEACHER_COMMENTS.very_good).toContain("Very good");
-    expect(SUBJECT_TEACHER_COMMENTS.good).toContain("Good work");
-    expect(SUBJECT_TEACHER_COMMENTS.fair).toContain("Fair progress");
-    expect(SUBJECT_TEACHER_COMMENTS.needs_improvement).toContain("Needs improvement");
-    expect(pick(92)).toBeTruthy();
-    expect(SUBJECT_TEACHER_COMMENTS.excellent).toContain(pick(92));
-    expect(SUBJECT_TEACHER_COMMENTS.weak).toContain(pick(12));
+    expect(SUBJECT_TEACHER_SCALE.map((row) => row.phrase)).toEqual([
+      "Outstanding",
+      "Excellent",
+      "Very Good",
+      "Good",
+      "Quite Good",
+      "Fair",
+      "Improve",
+    ]);
+    expect(pick(100)).toBe("Outstanding");
+    expect(pick(97)).toBe("Outstanding");
+    expect(pick(96)).toBe("Excellent");
+    expect(pick(93)).toBe("Excellent");
+    expect(pick(92)).toBe("Very Good");
+    expect(pick(83)).toBe("Very Good");
+    expect(pick(82)).toBe("Good");
+    expect(pick(73)).toBe("Good");
+    expect(pick(72)).toBe("Quite Good");
+    expect(pick(60)).toBe("Quite Good");
+    expect(pick(59)).toBe("Fair");
+    expect(pick(50)).toBe("Fair");
+    expect(pick(49)).toBe("Improve");
+    expect(pick(12)).toBe("Improve");
+    expect(subjectTeacherComment(92.6)).toBe("Very Good");
+    expect(subjectTeacherComment(null)).toBeNull();
+    expect(academicRecordTeacherComment(85, "Typed remark", false)).toBe("Very Good");
+    expect(academicRecordTeacherComment(null, "Typed remark", false)).toBe("Typed remark");
+    expect(academicRecordTeacherComment(85, "Typed remark", true)).toBe("Typed remark");
   });
 
-  it("gives different teacher's comments when two subjects share the same total", () => {
+  it("gives the same teacher's comment when two subjects share the same total", () => {
     const result = generateCommentsForReport(
       sampleInput({
         subjects: [
@@ -181,9 +199,7 @@ describe("generateCommentsForReport", () => {
     );
     const subjects = result.units.filter((unit) => unit.commentType === "subject_teacher" && unit.text);
     expect(subjects).toHaveLength(3);
-    const texts = subjects.map((unit) => unit.text!);
-    expect(new Set(texts).size).toBe(3);
-    for (const text of texts) expect(SUBJECT_TEACHER_COMMENTS.excellent).toContain(text);
+    expect(subjects.map((unit) => unit.text)).toEqual(["Very Good", "Very Good", "Very Good"]);
   });
 
   it("produces short subject comments and first-name co-curricular", () => {

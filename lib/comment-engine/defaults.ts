@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS } from "./bands";
 import { nurseryClassTeacherTemplates } from "./nursery-defaults";
-import { SUBJECT_TEACHER_COMMENTS, SUBJECT_TEACHER_WORDS } from "./subject-teacher-comments";
+import { SUBJECT_TEACHER_SCALE, SUBJECT_TEACHER_WORDS } from "./subject-teacher-comments";
 import type { CommentConfig, CommentRule, CommentTemplate } from "./types";
 
 function t(partial: Partial<CommentTemplate> & Pick<CommentTemplate, "id" | "comment_type" | "template_text">): CommentTemplate {
@@ -26,20 +26,18 @@ function r(partial: CommentRule): CommentRule {
 /** In-memory default config for tests and preview when DB seed is unavailable. */
 export function defaultCommentConfig(): CommentConfig {
   const templates: CommentTemplate[] = [
-    // Subject teacher's comment: short remarks picked by the pupil's band (1–2 words).
-    ...Object.entries(SUBJECT_TEACHER_COMMENTS).flatMap(([band, phrases]) =>
-      phrases.map((phrase, index) =>
-        t({
-          id: `s-${band}-${index + 1}`,
-          comment_type: "subject_teacher",
-          template_group: "band",
-          band_code: band,
-          template_text: phrase,
-          min_words: SUBJECT_TEACHER_WORDS.min_words,
-          max_words: SUBJECT_TEACHER_WORDS.max_words,
-          sort_order: index + 1,
-        }),
-      ),
+    // Subject teacher's comment: one phrase for the mark (1–2 words). Generation uses the scale directly.
+    ...SUBJECT_TEACHER_SCALE.map((row, index) =>
+      t({
+        id: `s-scale-${index + 1}`,
+        comment_type: "subject_teacher",
+        template_group: "band",
+        band_code: `${row.min}-${row.max}`,
+        template_text: row.phrase,
+        min_words: SUBJECT_TEACHER_WORDS.min_words,
+        max_words: SUBJECT_TEACHER_WORDS.max_words,
+        sort_order: index + 1,
+      }),
     ),
 
     t({ id: "c-score-50", comment_type: "cocurricular", template_group: "score_50", band_code: "needs_improvement", template_text: "{first_name} has taken little part in co-curricular activities this term and should join more regularly next term.", min_words: 12, max_words: 22, exact_sentences: 1, sort_order: 1 }),

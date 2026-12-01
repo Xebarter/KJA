@@ -3,6 +3,7 @@ import { classifyLevel, classifyPercentage, subjectPercent } from "./bands";
 import { composeCocurricularComment } from "./cocurricular-compose";
 import { generateNurseryClassTeacherUnit } from "./nursery-compose";
 import { actionGroup, evaluateRules, overviewGroup, sentencePlan, wantsReview } from "./rules";
+import { subjectTeacherComment } from "./subject-teacher-comments";
 import { buildPlaceholders, filterTemplates, hashPick, pickTemplate, renderTemplate, seedFor } from "./templates";
 import type {
   ActivityInput,
@@ -154,26 +155,9 @@ function generateActivityComments(input: ReportInput, config: CommentConfig, pro
   return units;
 }
 
-/**
- * Pick a short subject teacher's comment for the pupil's band.
- * Prefers a phrase not already used on this report so neighbouring subjects read differently.
- */
-function pickSubjectTemplate(
-  input: ReportInput,
-  config: CommentConfig,
-  subjectId: string,
-  band: CommentBandCode,
-  usedTexts: Set<string>,
-): CommentTemplate | null {
-  const pool = filterTemplates(config.templates, { type: "subject_teacher", band });
-  const fresh = pool.filter((row) => !usedTexts.has(row.template_text));
-  return pickTemplate(fresh.length ? fresh : pool, seedFor(input, `subject:${subjectId}:${band}`, config.version));
-}
-
-function generateSubjectComments(input: ReportInput, config: CommentConfig, profile: PerformanceProfile): GeneratedUnit[] {
+function generateSubjectComments(input: ReportInput, config: CommentConfig): GeneratedUnit[] {
   const { min_words, max_words } = config.settings.subject_teacher;
   const units: GeneratedUnit[] = [];
-  const usedTexts = new Set<string>();
   const subjects = [...input.subjects].sort((a, b) => a.sortOrder - b.sortOrder || a.subjectId.localeCompare(b.subjectId));
 
   for (const subject of subjects) {
@@ -192,36 +176,22 @@ function generateSubjectComments(input: ReportInput, config: CommentConfig, prof
       );
       continue;
     }
-    const band = classifyPercentage(subject.percent, config.settings.academic_bands);
-    if (!band) {
-      units.push(fail("subject_teacher", subject.subjectId, `No comment band for ${subject.subjectName}.`));
+    const phrase = subjectTeacherComment(subject.percent);
+    if (!phrase) {
+      units.push(fail("subject_teacher", subject.subjectId, `No subject teacher's comment for ${subject.subjectName}.`));
       continue;
     }
-    const score = Math.min(100, Math.max(1, Math.round(subject.percent)));
-    const template = pickSubjectTemplate(input, config, subject.subjectId, band, usedTexts);
-    if (!template) {
-      units.push(fail("subject_teacher", subject.subjectId, `No subject teacher's comment for band ${band}.`));
-      continue;
-    }
-    const rendered = renderTemplate(
-      template.template_text,
-      buildPlaceholders({ firstName: input.firstName, sex: input.sex, profile }),
-    );
-    if (rendered.error) {
-      units.push(fail("subject_teacher", subject.subjectId, rendered.error));
-      continue;
-    }
-    const validation = validateComment(rendered.text, { minWords: min_words, maxWords: max_words });
-    if (validation.ok && rendered.text) usedTexts.add(rendered.text);
+    const score = Math.min(100, Math.max(0, Math.round(subject.percent)));
+    const validation = validateComment(phrase, { minWords: min_words, maxWords: max_words });
     units.push(
       unit({
         commentType: "subject_teacher",
         subjectId: subject.subjectId,
-        text: validation.ok ? rendered.text : null,
+        text: validation.ok ? phrase : null,
         status: validation.ok ? "draft" : "failed",
         ruleIds: [],
-        templateIds: [template.id],
-        explanation: `Subject mark ${score} → ${band} comment.`,
+        templateIds: [],
+        explanation: `Subject mark ${score} → ${phrase}.`,
         validation,
       }),
     );
@@ -514,7 +484,7 @@ export function generateCommentsForReport(input: ReportInput, config: CommentCon
 
   const profile = buildPerformanceProfile(input, config.settings);
   const units: GeneratedUnit[] = [
-    ...generateSubjectComments(input, config, profile),
+    ...generateSubjectComments(input, config),
     generateCocurricular(input, config, profile),
     ...generateActivityComments(input, config, profile),
     generateClassTeacher(input, config, profile),

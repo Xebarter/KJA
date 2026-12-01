@@ -35,7 +35,7 @@ export const COMMENT_TABS: {
     id: "subject_teacher",
     label: "Subject",
     icon: "fa-book-open",
-    hint: "One or two words for each mark band, such as Excellent or Fair progress. Generation picks one line from the pupil’s band.",
+    hint: "One phrase for the mark: Outstanding, Excellent, Very Good, Good, Quite Good, Fair, or Improve.",
   },
   {
     id: "cocurricular",

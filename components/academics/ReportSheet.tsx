@@ -3,6 +3,7 @@ import Link from "next/link";
 import { StudentFace } from "@/components/StudentFace";
 import { ReportQr } from "@/components/academics/ReportQr";
 import { classLabel, DEFAULT_GRADE_SCALE, formatShare, gradeBandSection, roundReportMark, type ReportPart, type ReportSet, type ScaleBand } from "@/lib/academics";
+import { academicRecordTeacherComment } from "@/lib/comment-engine/subject-teacher-comments";
 import {
   nurseryAgeLabel,
   nurseryDomainImagePath,
@@ -603,6 +604,7 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
                 {card.lines.length ? card.lines.map((line) => {
                   const tone = gradeTone(line.grade) || scoreTone(line.score);
                   const toneClass = tone ? ` is-${tone}` : "";
+                  const teacherComment = academicRecordTeacherComment(line.score, line.teacher_comment, nursery);
                   return (
                     <tr key={line.subject_id} className={tone ? `is-tone-${tone}` : undefined}>
                       <td className="acd-sheet-subject">
@@ -626,7 +628,7 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
                           {line.grade ? <span className={`acd-grade is-${tone}`}>{line.grade}</span> : <span className="acd-sheet-empty">-</span>}
                         </td>
                       ) : null}
-                      <td className="is-note" title={line.teacher_comment || undefined}>{line.teacher_comment || ""}</td>
+                      <td className="is-note" title={teacherComment || undefined}>{teacherComment}</td>
                       <td className="is-sign">{line.teacher_initials || ""}</td>
                     </tr>
                   );

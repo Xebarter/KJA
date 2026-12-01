@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS: CommentSettings = {
     require_first_name: true,
   },
 
-  // Subject teacher's comments are short band remarks: one or two words ("Excellent", "Fair progress").
+  // Subject teacher's comments are one phrase for the mark ("Very Good", "Quite Good", "Improve").
   subject_teacher: { min_words: 1, max_words: 2 },
   class_teacher: { exact_sentences: 3 },
   headteacher: { exact_words: 12 },
