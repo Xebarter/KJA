@@ -19,7 +19,7 @@ import {
 import { prepareClassReports } from "@/lib/academics-reports";
 import { loadRoll } from "@/lib/academics-roll";
 import { isCampusId, operationalCampus } from "@/lib/campuses";
-import { generateAndSaveReportComments, generateClassReportComments } from "@/lib/comment-engine";
+import { commentFailureNote, generateAndSaveReportComments, generateClassReportComments } from "@/lib/comment-engine";
 import { parseAwardEntries, schemaMissing } from "@/lib/points";
 import { isClassCode, isUuid } from "@/lib/students";
 import { parseCombinedSitting, sittingKey } from "@/lib/marksheet";
@@ -854,9 +854,10 @@ export async function prepareTeacherReports(formData: FormData): Promise<Result>
       comments.skipped ? `left ${comments.skipped} with existing remarks` : null,
     ].filter(Boolean);
     const note = comments.errors[0]?.messages[0];
+    const failureNote = commentFailureNote(comments);
     const warning = "warning" in result ? result.warning : undefined;
     return {
-      ok: `${parts.join(", ")}.${note && !comments.succeeded ? ` ${note}` : ""}${warning ? ` ${warning}` : ""}`.trim(),
+      ok: `${parts.join(", ")}.${note && !comments.succeeded && !failureNote ? ` ${note}` : ""}${failureNote ? ` ${failureNote}` : ""}${warning ? ` ${warning}` : ""}`.trim(),
       href,
     };
   } catch (error) {

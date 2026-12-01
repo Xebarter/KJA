@@ -40,6 +40,7 @@ import {
 } from "@/lib/academics-reports";
 import {
   defaultCommentConfig,
+  commentFailureNote,
   generateAndSaveReportComments,
   generateClassReportComments,
   grokApiKey,
@@ -2467,9 +2468,10 @@ export async function prepareReports(formData: FormData): Promise<Result> {
       comments.skipped ? `left ${comments.skipped} with manual or uploaded remarks` : null,
     ].filter(Boolean);
     const note = comments.errors[0]?.messages[0];
+    const failureNote = commentFailureNote(comments);
     const warning = "warning" in result ? result.warning : undefined;
     return {
-      ok: `${parts.join(", ")}.${note && !comments.succeeded ? ` ${note}` : ""}${warning ? ` ${warning}` : ""}`.trim(),
+      ok: `${parts.join(", ")}.${note && !comments.succeeded && !failureNote ? ` ${note}` : ""}${failureNote ? ` ${failureNote}` : ""}${warning ? ` ${warning}` : ""}`.trim(),
       href,
     };
   } catch (error) {
@@ -2516,7 +2518,7 @@ export async function prepareBatchReport(formData: FormData): Promise<BatchRepor
       commented: comments.succeeded,
       skippedRemarks: comments.skipped,
       warning,
-      note: note && !comments.succeeded ? note : undefined,
+      note: commentFailureNote(comments) ?? (note && !comments.succeeded ? note : undefined),
     };
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Reports could not be prepared." };

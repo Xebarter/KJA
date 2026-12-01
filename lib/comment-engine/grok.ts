@@ -19,8 +19,11 @@ const BATCH_SIZE = 6;
 const CONCURRENCY = 3;
 /** One request. Replies carry activity and summary sentences too, so allow longer than the old 25 seconds. */
 const REQUEST_TIMEOUT_MS = 45_000;
-/** Total time for one generation run, across all batches and retries. */
-const RUN_BUDGET_MS = 100_000;
+/**
+ * Total time for one generation run, across all batches and retries. The report pages allow 300 seconds
+ * (maxDuration), so this leaves room for preparing the cards and saving the comments afterwards.
+ */
+const RUN_BUDGET_MS = 240_000;
 /** First request, then two retries. The last retry asks for one learner at a time (remarks only). */
 const MAX_ATTEMPTS = 3;
 
@@ -296,20 +299,24 @@ export function parseGrokBatchResponse(content: string): Map<string, GrokComment
     const record = row as Record<string, unknown>;
     const reportId = typeof record.reportId === "string" ? record.reportId.trim() : "";
     if (!reportId) continue;
+    // An over-long reply is shortened to fit rather than thrown away, so a learner is not left without a remark.
     const classTeacher = sanitizeGrokComment(record.classTeacher, {
       minWords: 10,
       maxWords: 75,
       maxChars: 420,
+      trimOverflow: true,
     });
     const principal = sanitizeGrokComment(record.principal, {
       minWords: 5,
       maxWords: 40,
       maxChars: 220,
+      trimOverflow: true,
     });
     const cocurricular = sanitizeGrokComment(record.cocurricular, {
       minWords: 8,
       maxWords: 55,
       maxChars: 360,
+      trimOverflow: true,
     });
     const activities: Record<number, string> = {};
     const activityRows = Array.isArray(record.activities)
@@ -610,18 +617,23 @@ function missingGrokUnit(unit: GeneratedUnit): GeneratedUnit {
 
 /**
  * Class Teacher, Principal and co-curricular text come from Grok whenever the API answered.
- * Template sentences are kept only when Grok is offline.
+ * Template sentences are kept only when Grok is offline, or, with `templateRemarks`, for a Class Teacher
+ * or Principal remark Grok did not return for this learner (so a card is never left without one).
+ * Co-curricular text stays AI-only while Grok is online.
  */
 export function resolveReportRemarks(
   base: GenerationResult,
   grok: GrokCommentPair | undefined,
   offline: boolean,
+  options: { templateRemarks?: boolean } = {},
 ): GenerationResult {
   if (offline) return applyGrokToGenerationResult(base, grok);
   // Co-curricular comments are only AI-owned when the learner has named activities.
   const hasActivities = base.units.some((unit) => unit.commentType === "cocurricular" && unit.activitySlot);
   const units = base.units.map((unit) => {
-    if (unit.commentType === "class_teacher" || unit.commentType === "headteacher") return missingGrokUnit(unit);
+    if (unit.commentType === "class_teacher" || unit.commentType === "headteacher") {
+      return options.templateRemarks ? unit : missingGrokUnit(unit);
+    }
     if (unit.commentType === "cocurricular" && hasActivities) return missingGrokUnit(unit);
     return unit;
   });

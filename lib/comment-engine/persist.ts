@@ -445,7 +445,7 @@ export async function generateAndSaveReportComments(
   const input = await loadReportInput(supabase, reportId);
   const base = generateCommentsForReport(input, config);
   const grok = await generateGrokCommentsBatch([{ input, profile: base.profile }]);
-  const result = resolveReportRemarks(base, grok.comments.get(input.reportId), grok.offline);
+  const result = resolveReportRemarks(base, grok.comments.get(input.reportId), grok.offline, { templateRemarks: true });
   const apply = await applyGeneration(supabase, reportId, actorId, result, templateTextsOf(base));
   return { result, apply };
 }
@@ -473,6 +473,17 @@ export type ClassCommentSummary = {
   fallback: number;
   errors: { reportId: string; messages: string[] }[];
 };
+
+/**
+ * Plain-language note for cards the engine could not finish, so a blank remark is never a silent surprise.
+ * Null when every card was handled.
+ */
+export function commentFailureNote(summary: Pick<ClassCommentSummary, "failed" | "errors">): string | null {
+  if (!summary.failed) return null;
+  const reason = summary.errors.find((row) => row.messages.length)?.messages[0];
+  const cards = `${summary.failed} report ${summary.failed === 1 ? "card still needs" : "cards still need"} a comment review`;
+  return `${cards}${reason ? ` (${reason.replace(/\.+$/, "")})` : ""}. Run Generate comments again to retry ${summary.failed === 1 ? "it" : "them"}.`;
+}
 
 /** True when the engine may overwrite this remark: blank, the last AI/engine text, or the template text. */
 export function engineOwnsRemark(current: string | null | undefined, lastEngine: string | null | undefined, template: string | null | undefined) {
@@ -671,8 +682,8 @@ export async function generateClassReportComments(
     const headStoreText = headStoreComments.get(String(card.student_id)) || "";
     const hasPrimarySubjectStore = primaryClass
       && [...primarySubjectStore.keys()].some((key) => key.startsWith(`${card.student_id}|`));
-    // Rewrite mode keeps existing subject/co-curricular remarks; only the class and principal remarks are refreshed.
-    const keepDetail = rewriteAi
+    // Rewrite and fill-blank modes keep existing subject/co-curricular remarks; only the class and principal remarks are written.
+    const keepDetail = (rewriteAi || Boolean(options.onlyBlank))
       && (Boolean(card.cocurricular_comment?.trim()) || cardLines.some((line) => Boolean(line.teacher_comment?.trim())));
     if (!rewriteAi && options.onlyBlank && (nurseryClass || primaryClass) && storeText && !card.class_teacher_comment?.trim() && card.head_comment?.trim() && !hasBlankActivity) {
       cardWrites.push({
@@ -687,7 +698,7 @@ export async function generateClassReportComments(
       !rewriteAi
       && options.onlyBlank
       && (
-        !isBlankCard(card, cardLines, nurseryClass)
+        !cardRemarksBlank(card, nurseryClass)
         || (hasPrimarySubjectStore && Boolean(card.head_comment?.trim()))
       ),
     );
@@ -753,7 +764,8 @@ export async function generateClassReportComments(
 
   for (const { card, reportId, cardLines, storeText, headStoreText, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities, templates } of pending) {
     const grokPair = grokRun.comments.get(reportId);
-    const result = resolveReportRemarks(base, grokPair, grokOffline);
+    // A Class Teacher or Principal remark Grok did not return falls back to the template text, so no card is left blank.
+    const result = resolveReportRemarks(base, grokPair, grokOffline, { templateRemarks: true });
     const messages: string[] = [];
     const classUnit = result.units.find((unit) => unit.commentType === "class_teacher");
     const headUnit = result.units.find((unit) => unit.commentType === "headteacher");
@@ -773,8 +785,8 @@ export async function generateClassReportComments(
       const wroteClassAi = Boolean(grokPair?.classTeacher && !storeText && (!rewriteAi || ownsClass));
       const wroteHeadAi = Boolean(grokPair?.principal && !headStoreText && (!rewriteAi || ownsHead));
       const wroteCocoAi = cocoAi && cocoWritable;
-      const wroteClassTemplate = grokOffline && !grokPair?.classTeacher && Boolean(classUnit?.text) && !storeText && (!rewriteAi || (ownsClass && !card.class_teacher_comment?.trim()));
-      const wroteHeadTemplate = grokOffline && !grokPair?.principal && Boolean(headUnit?.text) && !headStoreText && (!rewriteAi || (ownsHead && !card.head_comment?.trim()));
+      const wroteClassTemplate = !grokPair?.classTeacher && Boolean(classUnit?.text) && !storeText && (!rewriteAi || (ownsClass && !card.class_teacher_comment?.trim()));
+      const wroteHeadTemplate = !grokPair?.principal && Boolean(headUnit?.text) && !headStoreText && (!rewriteAi || (ownsHead && !card.head_comment?.trim()));
       if (wroteClassAi || wroteHeadAi || wroteCocoAi) aiCount += 1;
       else if (wroteClassTemplate || wroteHeadTemplate) fallbackCount += 1;
     }
@@ -795,8 +807,8 @@ export async function generateClassReportComments(
       if (rewriteAi) {
         // Take fresh text only where the remark is engine-owned. While Grok is online that text is the AI
         // remark. A blank remark is filled from the template bank only when Grok is offline.
-        const classFromEngine = ownsClass && Boolean(classUnit?.text) && (Boolean(grokPair?.classTeacher) || (grokOffline && !card.class_teacher_comment?.trim()));
-        const headFromEngine = !headStoreText && ownsHead && Boolean(headUnit?.text) && (Boolean(grokPair?.principal) || (grokOffline && !card.head_comment?.trim()));
+        const classFromEngine = ownsClass && Boolean(classUnit?.text) && (Boolean(grokPair?.classTeacher) || !card.class_teacher_comment?.trim());
+        const headFromEngine = !headStoreText && ownsHead && Boolean(headUnit?.text) && (Boolean(grokPair?.principal) || !card.head_comment?.trim());
         nextClassComment = storeText || (classFromEngine ? classUnit?.text ?? null : card.class_teacher_comment);
         nextHeadComment = headStoreText || (headFromEngine ? headUnit?.text ?? null : card.head_comment);
         if (!storeText && classFromEngine) engineClass = classUnit?.text ?? null;
@@ -1095,14 +1107,16 @@ function auditRow(reportId: string, actorId: string, item: GenerationResult["uni
   };
 }
 
-function isBlankCard(
+/**
+ * True when a card has no Class Teacher, Principal or co-curricular remark yet. Subject teachers' remarks
+ * alone do not count: a card with only those still needs its Class Teacher and Principal remarks.
+ */
+export function cardRemarksBlank(
   card: { class_teacher_comment?: string | null; head_comment?: string | null; cocurricular_comment?: string | null },
-  lines: { teacher_comment?: string | null }[],
   nursery = false,
 ) {
   if (nursery) return !card.class_teacher_comment?.trim() && !card.head_comment?.trim();
-  if (card.class_teacher_comment?.trim() || card.head_comment?.trim() || card.cocurricular_comment?.trim()) return false;
-  return !lines.some((line) => Boolean(line.teacher_comment?.trim()));
+  return !card.class_teacher_comment?.trim() && !card.head_comment?.trim() && !card.cocurricular_comment?.trim();
 }
 
 function groupBy<T>(rows: T[], key: (row: T) => string) {

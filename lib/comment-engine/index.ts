@@ -47,6 +47,7 @@ export {
   applyGeneration,
   generateAndSaveReportComments,
   generateClassReportComments,
+  commentFailureNote,
   draftNeedsComments,
   ensureDraftReportComments,
 } from "./persist";

@@ -220,6 +220,56 @@ describe("Grok AI comment engine", () => {
     expect(offline.units.find((unit) => unit.commentType === "class_teacher")?.text).toBe(templateClass);
   });
 
+  it("falls back to the template for a learner Grok skipped, but keeps the AI text for one it answered", () => {
+    const config = defaultCommentConfig();
+    const input = samplePrimaryInput();
+    const base = generateCommentsForReport(input, config);
+    const templateClass = base.units.find((unit) => unit.commentType === "class_teacher")?.text;
+    const templateHead = base.units.find((unit) => unit.commentType === "headteacher")?.text;
+    expect(templateClass).toBeTruthy();
+
+    // Grok answered other learners (online) but nothing came back for this one.
+    const skipped = resolveReportRemarks(base, undefined, false, { templateRemarks: true });
+    expect(skipped.units.find((unit) => unit.commentType === "class_teacher")?.text).toBe(templateClass);
+    expect(skipped.units.find((unit) => unit.commentType === "headteacher")?.text).toBe(templateHead);
+
+    // Only the principal remark came back: the class remark is the template, the principal remark is AI.
+    const principalOnly = resolveReportRemarks(
+      base,
+      { classTeacher: null, principal: "Well done Amina for a promising term overall." },
+      false,
+      { templateRemarks: true },
+    );
+    expect(principalOnly.units.find((unit) => unit.commentType === "class_teacher")?.text).toBe(templateClass);
+    const principal = principalOnly.units.find((unit) => unit.commentType === "headteacher");
+    expect(principal?.text).toBe("Well done Amina for a promising term overall.");
+    expect(isGrokUnit(principal)).toBe(true);
+  });
+
+  it("keeps co-curricular comments AI-only even when remarks fall back to the template", () => {
+    const config = defaultCommentConfig();
+    const input = samplePrimaryInput({
+      activities: [{ slot: 1, activityName: "Music", level: null, score: 82, maxScore: 100, skills: [] }],
+    });
+    const base = generateCommentsForReport(input, config);
+    const resolved = resolveReportRemarks(base, undefined, false, { templateRemarks: true });
+    for (const unit of resolved.units.filter((row) => row.commentType === "cocurricular")) {
+      expect(unit.text).toBeNull();
+    }
+  });
+
+  it("shortens an over-long remark from Grok instead of dropping it", () => {
+    const longRemark = Array.from({ length: 8 }, (_, index) =>
+      `Amina made steady progress in area number ${index} of her class work and should keep it up with daily practice at home.`,
+    ).join(" ");
+    const pair = parseGrokBatchResponse(JSON.stringify({
+      comments: [{ reportId: "rep-long", classTeacher: longRemark, principal: "Well done Amina on a strong term overall." }],
+    })).get("rep-long");
+    expect(pair?.classTeacher).toBeTruthy();
+    expect(pair?.classTeacher?.split(/\s+/).length).toBeLessThanOrEqual(75);
+    expect(pair?.classTeacher?.length).toBeLessThanOrEqual(420);
+  });
+
   it("merges Grok comments into a deterministic result while keeping subject remarks", async () => {
     const config = defaultCommentConfig();
     const input = samplePrimaryInput();
