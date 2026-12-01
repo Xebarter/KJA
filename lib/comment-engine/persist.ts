@@ -7,6 +7,7 @@ import {
   isPrimaryStoreMissing,
   primaryActivityCommentMapForTerm,
   primaryClassCommentMapForTerm,
+  primaryHeadCommentMapForTerm,
   primarySubjectCommentMapForTerm,
   upsertPrimaryActivityComments,
   upsertPrimarySubjectComments,
@@ -363,15 +364,15 @@ export async function applyGeneration(
       .map((unit) => {
         const key = cardMeta ? `${cardMeta.student_id}|${unit.activitySlot}` : "";
         const stored = cardMeta ? storedActivities.get(key) || "" : "";
-        // AI text replaces blank and engine-written comments; hand-written ones are kept.
-        const aiText = isGrokUnit(unit);
-        const replace = !stored
-          || (aiText && engineOwnsRemark(stored, aiMap?.get(key) ?? null, templates?.slots.get(unit.activitySlot!) ?? null));
+        const rowComment = String((bySlot.get(unit.activitySlot!) as { comment?: unknown } | undefined)?.comment || "").trim();
+        const current = rowComment || stored;
+        const aiText = isGrokUnit(unit) && Boolean(unit.text);
+        const replace = activityCommentReplaceable(current, aiMap?.get(key) ?? null, templates?.slots.get(unit.activitySlot!) ?? null, aiText);
         return {
           ...bySlot.get(unit.activitySlot!),
           report_card_id: reportId,
           slot: unit.activitySlot,
-          comment: replace ? unit.text : stored,
+          comment: replace ? unit.text : (rowComment || stored),
           kept: !replace,
           aiText,
         };
@@ -480,6 +481,26 @@ export function engineOwnsRemark(current: string | null | undefined, lastEngine:
   return value === (lastEngine || "").trim() || value === (template || "").trim();
 }
 
+/**
+ * Whether a co-curricular table comment may be replaced by a new AI sentence.
+ * Blank rows, the last AI sentence, and the local template may always be refreshed.
+ * Until an AI sentence has been stored for the row, the table text is still the
+ * composed fallback, so the first AI sentence replaces it. After that, a comment
+ * that no longer matches the stored AI sentence was typed by hand and stays.
+ */
+export function activityCommentReplaceable(
+  current: string | null | undefined,
+  lastAi: string | null | undefined,
+  template: string | null | undefined,
+  aiSentence: boolean,
+) {
+  const value = (current || "").trim();
+  if (!value) return true;
+  if (!aiSentence) return false;
+  if (engineOwnsRemark(value, lastAi, template)) return true;
+  return !(lastAi || "").trim();
+}
+
 export async function generateClassReportComments(
   supabase: SupabaseClient,
   input: { termId: string; classCode: string; stream: string; campus?: string },
@@ -570,6 +591,9 @@ export async function generateClassReportComments(
     : primaryClass
       ? await primaryClassCommentMapForTerm(supabase, input.termId, studentIds).catch(() => new Map<string, string>())
       : new Map<string, string>();
+  const headStoreComments = primaryClass
+    ? await primaryHeadCommentMapForTerm(supabase, input.termId, studentIds).catch(() => new Map<string, string>())
+    : new Map<string, string>();
   const primarySubjectStore = primaryClass
     ? await primarySubjectCommentMapForTerm(supabase, input.termId, studentIds).catch(() => new Map<string, string>())
     : new Map<string, string>();
@@ -626,6 +650,7 @@ export async function generateClassReportComments(
     reportId: string;
     cardLines: typeof lines;
     storeText: string;
+    headStoreText: string;
     reportInput: ReportInput;
     base: GenerationResult;
     ownsClass: boolean;
@@ -643,6 +668,7 @@ export async function generateClassReportComments(
     const hasBlankActivity = !nurseryClass
       && cardActivities.some((row) => Boolean(String(row.activity_name || "").trim()) && !String(("comment" in row ? row.comment : null) || "").trim());
     const storeText = storeComments.get(String(card.student_id)) || "";
+    const headStoreText = headStoreComments.get(String(card.student_id)) || "";
     const hasPrimarySubjectStore = primaryClass
       && [...primarySubjectStore.keys()].some((key) => key.startsWith(`${card.student_id}|`));
     // Rewrite mode keeps existing subject/co-curricular remarks; only the class and principal remarks are refreshed.
@@ -704,12 +730,12 @@ export async function generateClassReportComments(
     const ai = aiByCard.get(reportId);
     const ownsClass = rewriteAi ? engineOwnsRemark(card.class_teacher_comment, ai?.ai_class_comment, templateClass) : true;
     const ownsHead = rewriteAi ? engineOwnsRemark(card.head_comment, ai?.ai_head_comment, templateHead) : true;
-    if (rewriteAi && keepDetail && !ownsClass && !ownsHead && !storeText && !hasBlankActivity) {
+    if (rewriteAi && keepDetail && !ownsClass && !ownsHead && !storeText && !headStoreText && !hasBlankActivity) {
       // Both remarks were edited by hand and the details are already written: nothing to change.
       skipped += 1;
       continue;
     }
-    pending.push({ card, reportId, cardLines, storeText, reportInput, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities, templates: templateTextsOf(base) });
+    pending.push({ card, reportId, cardLines, storeText, headStoreText, reportInput, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities, templates: templateTextsOf(base) });
   }
 
   // Cards that only need blank activity rows filled still go to Grok, but only for the co-curricular comments.
@@ -725,7 +751,7 @@ export async function generateClassReportComments(
   let aiCount = 0;
   let fallbackCount = 0;
 
-  for (const { card, reportId, cardLines, storeText, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities, templates } of pending) {
+  for (const { card, reportId, cardLines, storeText, headStoreText, base, ownsClass, ownsHead, keepDetail, onlyMissingActivities, templates } of pending) {
     const grokPair = grokRun.comments.get(reportId);
     const result = resolveReportRemarks(base, grokPair, grokOffline);
     const messages: string[] = [];
@@ -745,21 +771,21 @@ export async function generateClassReportComments(
     }
     if (!onlyMissingActivities) {
       const wroteClassAi = Boolean(grokPair?.classTeacher && !storeText && (!rewriteAi || ownsClass));
-      const wroteHeadAi = Boolean(grokPair?.principal && (!rewriteAi || ownsHead));
+      const wroteHeadAi = Boolean(grokPair?.principal && !headStoreText && (!rewriteAi || ownsHead));
       const wroteCocoAi = cocoAi && cocoWritable;
       const wroteClassTemplate = grokOffline && !grokPair?.classTeacher && Boolean(classUnit?.text) && !storeText && (!rewriteAi || (ownsClass && !card.class_teacher_comment?.trim()));
-      const wroteHeadTemplate = grokOffline && !grokPair?.principal && Boolean(headUnit?.text) && (!rewriteAi || (ownsHead && !card.head_comment?.trim()));
+      const wroteHeadTemplate = grokOffline && !grokPair?.principal && Boolean(headUnit?.text) && !headStoreText && (!rewriteAi || (ownsHead && !card.head_comment?.trim()));
       if (wroteClassAi || wroteHeadAi || wroteCocoAi) aiCount += 1;
       else if (wroteClassTemplate || wroteHeadTemplate) fallbackCount += 1;
     }
     const keptByHand = (commentType: "class_teacher" | "headteacher") => {
       if (grokOffline) return false;
       if (commentType === "class_teacher") return Boolean(storeText) || (rewriteAi && !ownsClass);
-      return Boolean(rewriteAi && !ownsHead);
+      return Boolean(headStoreText) || (rewriteAi && !ownsHead);
     };
     writtenIds.push(reportId);
     if (!onlyMissingActivities) {
-      // Uploaded/manual comments stored in primary_class_comments / nursery_class_comments always override AI.
+      // Uploaded/manual comments stored in primary_class_comments / primary_head_comments / nursery_class_comments always override AI.
       const previousAi = aiByCard.get(reportId);
       let nextClassComment: string | null;
       let nextHeadComment: string | null;
@@ -770,16 +796,16 @@ export async function generateClassReportComments(
         // Take fresh text only where the remark is engine-owned. While Grok is online that text is the AI
         // remark. A blank remark is filled from the template bank only when Grok is offline.
         const classFromEngine = ownsClass && Boolean(classUnit?.text) && (Boolean(grokPair?.classTeacher) || (grokOffline && !card.class_teacher_comment?.trim()));
-        const headFromEngine = ownsHead && Boolean(headUnit?.text) && (Boolean(grokPair?.principal) || (grokOffline && !card.head_comment?.trim()));
+        const headFromEngine = !headStoreText && ownsHead && Boolean(headUnit?.text) && (Boolean(grokPair?.principal) || (grokOffline && !card.head_comment?.trim()));
         nextClassComment = storeText || (classFromEngine ? classUnit?.text ?? null : card.class_teacher_comment);
-        nextHeadComment = headFromEngine ? headUnit?.text ?? null : card.head_comment;
+        nextHeadComment = headStoreText || (headFromEngine ? headUnit?.text ?? null : card.head_comment);
         if (!storeText && classFromEngine) engineClass = classUnit?.text ?? null;
         if (headFromEngine) engineHead = headUnit?.text ?? null;
       } else {
         nextClassComment = storeText || classUnit?.text || card.class_teacher_comment;
-        nextHeadComment = headUnit?.text || card.head_comment;
+        nextHeadComment = headStoreText || headUnit?.text || card.head_comment;
         if (!storeText && classUnit?.text) engineClass = classUnit.text;
-        if (headUnit?.text) engineHead = headUnit.text;
+        if (!headStoreText && headUnit?.text) engineHead = headUnit.text;
       }
       // Update by id — do not upsert on (student_id, term_id); campus is NOT NULL and must not be dropped.
       const cardWrite: Record<string, unknown> = {
@@ -810,10 +836,12 @@ export async function generateClassReportComments(
           const existingComment = String((existingRow && "comment" in existingRow ? existingRow.comment : null) || "").trim();
           const slotKey = `${card.student_id}|${unit.activitySlot}`;
           const current = existingComment || primaryActivityStore.get(slotKey) || "";
-          // Blank or engine-written activity comments are refreshed with AI text; hand-written ones stay.
-          const refresh = current
-            && isGrokUnit(unit)
-            && engineOwnsRemark(current, activityAiMap?.get(slotKey) ?? null, templates.slots.get(unit.activitySlot) ?? null);
+          const refresh = activityCommentReplaceable(
+            current,
+            activityAiMap?.get(slotKey) ?? null,
+            templates.slots.get(unit.activitySlot) ?? null,
+            isGrokUnit(unit) && Boolean(unit.text),
+          );
           if (current && !refresh) continue;
         } else {
           continue;
@@ -845,11 +873,15 @@ export async function generateClassReportComments(
         if (onlyMissingActivities && existingComment) continue;
         const slotKey = `${card.student_id}|${unit.activitySlot}`;
         const stored = primaryActivityStore.get(slotKey) || "";
-        const aiText = isGrokUnit(unit);
-        // A stored comment is kept unless it is blank or still the engine's own text and AI has a fresh one.
-        const replaceStored = !stored
-          || (aiText && engineOwnsRemark(stored, activityAiMap?.get(slotKey) ?? null, templates.slots.get(unit.activitySlot) ?? null));
-        const kept = replaceStored ? "" : stored;
+        const rowComment = String((row && "comment" in row ? row.comment : null) || "").trim();
+        const aiText = isGrokUnit(unit) && Boolean(unit.text);
+        const replace = activityCommentReplaceable(
+          rowComment || stored,
+          activityAiMap?.get(slotKey) ?? null,
+          templates.slots.get(unit.activitySlot) ?? null,
+          aiText,
+        );
+        const kept = replace ? "" : (stored || rowComment);
         activityWrites.push({
           report_card_id: reportId,
           slot: unit.activitySlot,

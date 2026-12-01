@@ -6,6 +6,7 @@ import { ReportQrMark, buildReportQrSvg } from "@/components/academics/ReportQr"
 import { ReportSheet, reportPortraitFromBytes, type SheetCard } from "@/components/academics/ReportSheet";
 import { gradeBandSection } from "@/lib/academics";
 import { reportOnlineUrl } from "@/lib/report-link";
+import { REPORT_FIT_SCRIPT } from "@/lib/report-sheet-fit";
 import type { StreamReportCard } from "@/lib/report-cards-pdf";
 
 /** Next.js stubs legacy renderToStaticMarkup - use the stream API instead. */
@@ -277,6 +278,6 @@ export async function buildReportPrintHtml(input: {
 <meta charset="utf-8" />
 <style>${css}</style>
 </head>
-<body>${withEdgeArt}</body>
+<body>${withEdgeArt}<script>${REPORT_FIT_SCRIPT}</script></body>
 </html>`;
 }

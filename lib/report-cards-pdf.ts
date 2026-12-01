@@ -359,15 +359,13 @@ export async function loadStreamReportCards(
     .map((id) => names.get(id)?.campus)
     .find((campus): campus is string => Boolean(campus)) ?? null;
   const [classTeacherSignatureSrc, liveTeacherName] = await Promise.all([
-    nurseryStream
-      ? resolveClassTeacherSignatureSrc(supabase, {
-          termId: input.termId,
-          classCode: input.classCode,
-          stream: input.stream,
-          campus: sampleCampus,
-          asDataUri: true,
-        })
-      : Promise.resolve(null),
+    resolveClassTeacherSignatureSrc(supabase, {
+      termId: input.termId,
+      classCode: input.classCode,
+      stream: input.stream,
+      campus: sampleCampus,
+      asDataUri: true,
+    }),
     resolveClassTeacherName(supabase, {
       termId: input.termId,
       classCode: input.classCode,
@@ -524,7 +522,6 @@ export async function loadReportCardsByIds(
   const signatureByKey = new Map<string, string | null>();
   const teacherNameByKey = new Map<string, string | null>();
   async function signatureFor(card: PackedCard, campus: string | null) {
-    if (classSection(card.class_code) !== "nursery") return null;
     const key = `${card.term_id}|${card.class_code}|${card.stream || ""}|${campus || ""}`;
     if (signatureByKey.has(key)) return signatureByKey.get(key) ?? null;
     const src = await resolveClassTeacherSignatureSrc(supabase, {

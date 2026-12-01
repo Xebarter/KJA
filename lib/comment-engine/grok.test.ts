@@ -340,6 +340,72 @@ describe("Grok AI comment engine", () => {
       expect(Object.keys(result.comments.get(input.reportId)?.activities || {})).toEqual(["1", "2"]);
     });
 
+    it("retries a whole class in batches, not one learner at a time, when only activity sentences are missing", async () => {
+      const config = defaultCommentConfig();
+      const learners = Array.from({ length: 12 }, (_, index) =>
+        samplePrimaryInput({ reportId: `rep-${index}`, firstName: `Pupil${index}`, activities }),
+      );
+      const requests: number[] = [];
+      const fetchImpl: typeof fetch = async (_url, init) => {
+        const request = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+        const payload = JSON.parse(request.messages[1].content) as { learners: { reportId: string }[] };
+        requests.push(payload.learners.length);
+        const comments = payload.learners.map((row) => ({
+          reportId: row.reportId,
+          classTeacher: "Amina did well in Mathematics and English this term, though Science needs more practice.",
+          principal: "Well done Amina for a promising term overall.",
+          // The first reply leaves out every activity sentence; the retry supplies them.
+          cocurricular: requests.length > 2 ? reply.cocurricular : "",
+          activities: requests.length > 2 ? reply.activities : [],
+        }));
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: JSON.stringify({ comments }) } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      };
+      const items = learners.map((input) => ({ input, profile: buildPerformanceProfile(input, config.settings) }));
+      const result = await generateGrokCommentsBatch(items, { apiKey: "test-key", fetchImpl });
+      // 12 learners in batches of 6: two requests first, then two again for the activity sentences.
+      expect(requests).toEqual([6, 6, 6, 6]);
+      expect(result.offline).toBe(false);
+      expect(result.comments.get("rep-11")?.activities?.[1]).toMatch(/steady rhythm/);
+    });
+
+    it("never starts a request once the run's time budget is spent", async () => {
+      const config = defaultCommentConfig();
+      const input = samplePrimaryInput({ activities });
+      const profile = buildPerformanceProfile(input, config.settings);
+      let calls = 0;
+      const fetchImpl: typeof fetch = async () => {
+        calls += 1;
+        return new Response("{}", { status: 200 });
+      };
+      const result = await generateGrokCommentsBatch([{ input, profile }], { apiKey: "test-key", fetchImpl, budgetMs: 500 });
+      expect(calls).toBe(0);
+      expect(result.offline).toBe(true);
+    });
+
+    it("asks the mini model for low reasoning effort and falls back if the API refuses it", async () => {
+      const config = defaultCommentConfig();
+      const input = samplePrimaryInput({ activities });
+      const profile = buildPerformanceProfile(input, config.settings);
+      const bodies: Record<string, unknown>[] = [];
+      const fetchImpl: typeof fetch = async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        bodies.push(body);
+        if (body.reasoning_effort) return new Response("unsupported parameter: reasoning_effort", { status: 400 });
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: JSON.stringify({ comments: [reply] }) } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      };
+      const result = await generateGrokCommentsBatch([{ input, profile }], { apiKey: "test-key", fetchImpl });
+      expect(bodies[0].reasoning_effort).toBe("low");
+      expect(bodies[1].reasoning_effort).toBeUndefined();
+      expect(result.offline).toBe(false);
+      expect(result.comments.get(input.reportId)?.activities?.[1]).toMatch(/steady rhythm/);
+    });
+
     it("can ask for the co-curricular comments only", async () => {
       const config = defaultCommentConfig();
       const input = samplePrimaryInput({ activities });

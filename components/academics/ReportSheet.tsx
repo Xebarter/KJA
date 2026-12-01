@@ -457,7 +457,6 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
                 <p className="acd-nur-sign-label">Principal</p>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img className="acd-nur-sign-img is-principal-signature" src={PRINCIPAL_SIGNATURE_SRC} alt="" />
-                <p className="acd-nur-sign-hint">Signature</p>
               </div>
             </section>
 
@@ -737,13 +736,11 @@ export function ReportSheet({ card, nursery, portrait, qr }: { card: SheetCard; 
                 ) : (
                   <div className="acd-sheet-sign-line" aria-hidden="true" />
                 )}
-                <p className="acd-sheet-sign-hint">{card.class_teacher_name || "Signature"}</p>
               </div>
               <div>
                 <p className="acd-sheet-sign-label">Principal</p>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img className="acd-sheet-sign-img is-principal-signature" src={PRINCIPAL_SIGNATURE_SRC} alt="" />
-                <p className="acd-sheet-sign-hint">Signature</p>
               </div>
             </section>
           ) : null}

@@ -21,6 +21,7 @@ import {
 import {
   loadPrimaryActivityComments,
   loadPrimaryClassComments,
+  loadPrimaryHeadComments,
   loadPrimarySubjectComments,
   resolvePrimaryComment,
 } from "@/lib/primary-report-comments";
@@ -204,7 +205,7 @@ export async function GET(request: Request) {
   }
 
   const modeRaw = (url.searchParams.get("mode") || "class").toLowerCase();
-  const mode = modeRaw === "subjects" || modeRaw === "other" ? modeRaw : "class";
+  const mode = modeRaw === "subjects" || modeRaw === "other" || modeRaw === "head" ? modeRaw : "class";
   const subjectId = (url.searchParams.get("subject") || "").trim();
   const slot = Math.min(4, Math.max(1, Number(url.searchParams.get("slot") || 1) || 1));
 
@@ -257,6 +258,34 @@ export async function GET(request: Request) {
         }[]) {
           if (streamOf(card.stream) !== stream) continue;
           if (!liveByStudent.has(card.student_id)) liveByStudent.set(card.student_id, card.class_teacher_comment);
+        }
+      }
+      for (const id of studentIds) {
+        const text = resolvePrimaryComment(storeByStudent.get(id), liveByStudent.get(id));
+        if (text) commentByStudent.set(id, text);
+      }
+    } else if (mode === "head") {
+      title = "Primary head teacher comments";
+      filenameKind = "primary-head";
+      const storeRows = await loadPrimaryHeadComments(teacher.supabase, { termId, classCode, stream, studentIds });
+      const storeByStudent = new Map(storeRows.map((row) => [row.student_id, row.comment]));
+      const liveByStudent = new Map<string, string | null>();
+      for (let index = 0; index < studentIds.length; index += 80) {
+        const slice = studentIds.slice(index, index + 80);
+        const result = await teacher.supabase
+          .from("report_cards")
+          .select("student_id, stream, head_comment")
+          .eq("term_id", termId)
+          .eq("class_code", classCode)
+          .in("student_id", slice);
+        if (result.error) return new Response(result.error.message, { status: 500 });
+        for (const card of (result.data || []) as {
+          student_id: string;
+          stream: string | null;
+          head_comment: string | null;
+        }[]) {
+          if (streamOf(card.stream) !== stream) continue;
+          if (!liveByStudent.has(card.student_id)) liveByStudent.set(card.student_id, card.head_comment);
         }
       }
       for (const id of studentIds) {

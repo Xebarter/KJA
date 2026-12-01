@@ -112,22 +112,37 @@ export async function loadLeadSignatureIndex(
     if (/signature_path|schema cache|does not exist|42703/i.test(primary.error.message)) return out;
     return out;
   }
-  const data = primary.data || [];
-
-  for (const row of data) {
+  const posts: {
+    termId: string;
+    classCode: string;
+    stream: string;
+    campus: string;
+    signature: LeadSignature | null;
+  }[] = [];
+  for (const row of primary.data || []) {
     const staff = row.teaching_staff as { signature_path?: string | null } | { signature_path?: string | null }[] | null;
     const staffRow = Array.isArray(staff) ? staff[0] : staff;
     const path = typeof staffRow?.signature_path === "string" ? staffRow.signature_path.trim() : "";
     const staffId = typeof row.staff_id === "string" ? row.staff_id : "";
-    if (!path || !staffId) continue;
-    const key = leadMapKey(
-      String(row.term_id),
-      String(row.class_code),
-      String(row.stream || ""),
-      String(row.campus || ""),
+    posts.push({
+      termId: String(row.term_id),
+      classCode: String(row.class_code),
+      stream: streamOf(String(row.stream || "")),
+      campus: operationalCampus(String(row.campus || "")),
+      signature: path && staffId ? { staffId, signaturePath: path } : null,
+    });
+  }
+
+  for (const [key, request] of unique) {
+    const stream = streamOf(request.stream);
+    const campus = operationalCampus(request.campus);
+    const sameStream = posts.filter(
+      (row) => row.termId === request.termId && row.classCode === request.classCode && row.stream === stream,
     );
-    if (!unique.has(key)) continue;
-    out.set(key, { staffId, signaturePath: path });
+    const onCampus = sameStream.filter((row) => row.campus === campus);
+    const pool = onCampus.length ? onCampus : sameStream;
+    const match = pool.find((row) => row.signature);
+    if (match?.signature) out.set(key, match.signature);
   }
   return out;
 }

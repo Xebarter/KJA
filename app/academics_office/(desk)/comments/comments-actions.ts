@@ -613,6 +613,62 @@ export async function savePrimaryClassComment(formData: FormData): Promise<Resul
   return { ok: "Comment saved." };
 }
 
+export async function savePrimaryHeadComment(formData: FormData): Promise<Result> {
+  const auth = await requireAcademics("comments");
+  if ("error" in auth) return { error: auth.error };
+  if (!auth.office) return { error: "Only the academics office can do that." };
+
+  const studentId = String(formData.get("student_id") || "").trim();
+  const termId = String(formData.get("term_id") || "").trim();
+  const classCode = String(formData.get("class_code") || "").trim();
+  const stream = streamOf(String(formData.get("stream") || ""));
+  const campus = String(formData.get("campus") || "").trim();
+  if (!isUuid(studentId) || !isUuid(termId)) {
+    return { error: "This learner could not be matched for the current term." };
+  }
+  if (!classCode || classSection(classCode) !== "primary") {
+    return { error: "Primary comments can only be saved for primary classes." };
+  }
+
+  const { data: card, error: cardError } = await auth.supabase
+    .from("report_cards")
+    .select("id, status")
+    .eq("student_id", studentId)
+    .eq("term_id", termId)
+    .maybeSingle();
+  if (cardError) return { error: cardError.message };
+  if (card?.status === "published") {
+    return { error: "Published report cards stay as they were issued." };
+  }
+
+  const comment = String(formData.get("head_comment") || "").trim().slice(0, 2000);
+  try {
+    const { upsertPrimaryHeadComments, mirrorPrimaryHeadCommentsOntoCards } = await import("@/lib/primary-report-comments");
+    await upsertPrimaryHeadComments(auth.supabase, [
+      {
+        student_id: studentId,
+        term_id: termId,
+        campus: campus || null,
+        class_code: classCode,
+        stream,
+        comment: comment || null,
+        updated_by: auth.user.id,
+      },
+    ]);
+    await mirrorPrimaryHeadCommentsOntoCards(auth.supabase, {
+      termId,
+      studentIds: [studentId],
+      commentsByStudent: new Map([[studentId, comment || null]]),
+      clearBlank: true,
+    });
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Comment could not be saved." };
+  }
+
+  await refreshAcademics("/academics_office/comments");
+  return { ok: "Comment saved." };
+}
+
 export async function savePrimarySubjectComment(formData: FormData): Promise<Result> {
   const auth = await requireAcademics("comments");
   if ("error" in auth) return { error: auth.error };

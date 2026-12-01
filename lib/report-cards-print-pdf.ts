@@ -6,6 +6,7 @@
  * rendered in parallel chunks then merged, so Chromium never lays out the
  * whole stream in one pass.
  */
+import { cpus } from "os";
 import { readFile } from "fs/promises";
 import path from "path";
 import { PDFDocument } from "pdf-lib";
@@ -17,7 +18,7 @@ let launching: Promise<Browser> | null = null;
 /** Cards per Chromium pass - smaller packs layout much faster than a full stream. */
 const CHUNK_SIZE = 6;
 /** Concurrent Chromium contexts (each owns one chunk). */
-const CHUNK_CONCURRENCY = 3;
+const CHUNK_CONCURRENCY = Math.min(6, Math.max(2, Math.floor(cpus().length / 2)));
 
 async function launchBrowser(): Promise<Browser> {
   const errors: string[] = [];
@@ -133,6 +134,11 @@ async function pdfFromHtml(browser: Browser, html: string, offline: boolean): Pr
       if (document.fonts?.ready) await document.fonts.ready;
     });
     await page.emulateMedia({ media: "print" });
+    // Scale down only the cards taller than one A4 page so none spills onto a second page.
+    await page.evaluate(() => {
+      const fit = (window as unknown as { __kjaFitReportPages?: () => void }).__kjaFitReportPages;
+      if (fit) fit();
+    });
     return await page.pdf({
       printBackground: true,
       preferCSSPageSize: true,
@@ -160,7 +166,7 @@ async function mergePdfs(parts: Uint8Array[]): Promise<Uint8Array> {
   if (parts.length === 1) return parts[0];
   const merged = await PDFDocument.create();
   for (const bytes of parts) {
-    const doc = await PDFDocument.load(bytes);
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
     const pages = await merged.copyPages(doc, doc.getPageIndices());
     for (const page of pages) merged.addPage(page);
   }

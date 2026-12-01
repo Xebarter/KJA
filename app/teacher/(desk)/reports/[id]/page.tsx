@@ -114,7 +114,7 @@ export default async function TeacherReportPage({ params }: { params: Promise<{ 
         ? (await supabase.from("report_card_activities").select("slot, activity_name, level").eq("report_card_id", id).order("slot")).data
         : activityQuery.data;
 
-  const [{ data: pupil }, { data: lines }, matesQuery, parts, skillLinesByCard, initials, bands, classAggregateAverage] = await Promise.all([
+  const reportBundle = await Promise.all([
     supabase.from("students").select("full_name, student_number, photo_path, campus, date_of_birth").eq("id", card.student_id).maybeSingle(),
     supabase.from("report_lines").select("*").eq("report_card_id", id),
     card.class_code
@@ -132,7 +132,14 @@ export default async function TeacherReportPage({ params }: { params: Promise<{ 
       : Promise.resolve(new Map<string, string>()),
     supabase.from("grade_bands").select("label, min_score, max_score, sort_order, section").in("section", gradeBandSectionsToLoad(card.class_code)).order("sort_order"),
     loadClassAggregateAverage(supabase, { termId: card.term_id, classCode: card.class_code, stream: card.stream || "" }),
-  ]);
+  ]).catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : "Couldn't open this report card.";
+    return message;
+  });
+  if (typeof reportBundle === "string") {
+    return <AcademicsGate title="Report card" state={{ notice: "schema", message: reportBundle }} />;
+  }
+  const [{ data: pupil }, { data: lines }, matesQuery, parts, skillLinesByCard, initials, bands, classAggregateAverage] = reportBundle;
   const [classTeacherSignatureSrc, classTeacherName] = await Promise.all([
     resolveClassTeacherSignatureSrc(supabase, {
       termId: card.term_id,

@@ -6,6 +6,7 @@ import {
   importPrimaryCommentsWorkbook as defaultImportPrimaryComments,
   savePrimaryActivityComment as defaultSavePrimaryActivityComment,
   savePrimaryClassComment as defaultSavePrimaryClassComment,
+  savePrimaryHeadComment as defaultSavePrimaryHeadComment,
   savePrimarySubjectComment as defaultSavePrimarySubjectComment,
 } from "@/app/academics_office/(desk)/comments/comments-actions";
 import type {
@@ -77,8 +78,8 @@ export type PrimaryCommentSubject = {
 };
 
 type Selection = { code: string; stream: string; campus: string };
-type Mode = "class" | "subjects" | "other";
-type FieldKind = "class" | "subject" | "activity";
+type Mode = "class" | "subjects" | "other" | "head";
+type FieldKind = "class" | "subject" | "activity" | "head";
 
 const nf = (value: number) => value.toLocaleString("en-GB");
 
@@ -181,6 +182,7 @@ export function PrimaryCommentsDesk({
   termId,
   groups,
   classCards,
+  headCards = [],
   subjectCards,
   activityCards,
   subjectMarks = [],
@@ -192,6 +194,7 @@ export function PrimaryCommentsDesk({
   allowImport = true,
   importComments = defaultImportPrimaryComments,
   saveClassComment = defaultSavePrimaryClassComment,
+  saveHeadComment = defaultSavePrimaryHeadComment,
   saveSubjectComment = defaultSavePrimarySubjectComment,
   saveActivityComment = defaultSavePrimaryActivityComment,
 }: {
@@ -199,6 +202,7 @@ export function PrimaryCommentsDesk({
   termId: string | null;
   groups: ClassGroup<RollPupil>[];
   classCards: PrimaryClassCommentCard[];
+  headCards?: PrimaryClassCommentCard[];
   subjectCards: PrimarySubjectCommentCard[];
   activityCards: PrimaryActivityCommentCard[];
   subjectMarks?: PrimarySubjectMark[];
@@ -210,6 +214,7 @@ export function PrimaryCommentsDesk({
   allowImport?: boolean;
   importComments?: ImportAction;
   saveClassComment?: SaveAction;
+  saveHeadComment?: SaveAction;
   saveSubjectComment?: SaveAction;
   saveActivityComment?: SaveAction;
 }) {
@@ -227,6 +232,8 @@ export function PrimaryCommentsDesk({
   const [gapsOnly, setGapsOnly] = useState(false);
   const [classDrafts, setClassDrafts] = useState<Record<string, string>>({});
   const [classSaved, setClassSaved] = useState<Record<string, string>>({});
+  const [headDrafts, setHeadDrafts] = useState<Record<string, string>>({});
+  const [headSaved, setHeadSaved] = useState<Record<string, string>>({});
   const [subjectDrafts, setSubjectDrafts] = useState<Record<string, string>>({});
   const [subjectSaved, setSubjectSaved] = useState<Record<string, string>>({});
   const [activityDrafts, setActivityDrafts] = useState<Record<string, string>>({});
@@ -243,6 +250,7 @@ export function PrimaryCommentsDesk({
   const [pending, startTransition] = useTransition();
 
   const classByPupil = useMemo(() => new Map(classCards.map((card) => [card.student_id, card])), [classCards]);
+  const headByPupil = useMemo(() => new Map(headCards.map((card) => [card.student_id, card])), [headCards]);
   const subjectByKey = useMemo(
     () => new Map(subjectCards.map((card) => [`${card.student_id}|${card.subject_id}`, card])),
     [subjectCards],
@@ -342,6 +350,8 @@ export function PrimaryCommentsDesk({
     if (!selectedGroup) return;
     const nextClassDrafts: Record<string, string> = {};
     const nextClassSaved: Record<string, string> = {};
+    const nextHeadDrafts: Record<string, string> = {};
+    const nextHeadSaved: Record<string, string> = {};
     const nextSubjectDrafts: Record<string, string> = {};
     const nextSubjectSaved: Record<string, string> = {};
     const nextActivityDrafts: Record<string, string> = {};
@@ -350,6 +360,9 @@ export function PrimaryCommentsDesk({
       const classText = card?.comment || "";
       nextClassDrafts[pupil.id] = classText;
       nextClassSaved[pupil.id] = classText;
+      const headText = headByPupil.get(pupil.id)?.comment || "";
+      nextHeadDrafts[pupil.id] = headText;
+      nextHeadSaved[pupil.id] = headText;
       for (const subject of academicSubjects) {
         const key = `${pupil.id}|${subject.id}`;
         const text = subjectByKey.get(key)?.comment || "";
@@ -366,13 +379,15 @@ export function PrimaryCommentsDesk({
     }
     setClassDrafts(nextClassDrafts);
     setClassSaved(nextClassSaved);
+    setHeadDrafts(nextHeadDrafts);
+    setHeadSaved(nextHeadSaved);
     setSubjectDrafts(nextSubjectDrafts);
     setSubjectSaved(nextSubjectSaved);
     setActivityDrafts(nextActivityDrafts);
     setActivitySaved(nextActivitySaved);
     setRowState({});
     setRowError({});
-  }, [selectedGroup?.code, selectedGroup?.stream, classCards, subjectCards, activityCards, academicSubjects, cocurricularSubjects]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedGroup?.code, selectedGroup?.stream, classCards, headCards, subjectCards, activityCards, academicSubjects, cocurricularSubjects]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function pupilHasGap(pupilId: string) {
     if (mode === "class") {
@@ -381,6 +396,9 @@ export function PrimaryCommentsDesk({
         if (!(subjectDrafts[`${pupilId}|${subject.id}`] || "").trim()) return true;
       }
       return false;
+    }
+    if (mode === "head") {
+      return !(headDrafts[pupilId] || "").trim();
     }
     if (mode === "subjects") {
       if (!academicSubjects.length) return true;
@@ -391,7 +409,7 @@ export function PrimaryCommentsDesk({
   }
 
   function pupilSearchBlob(pupil: RollPupil) {
-    const parts = [pupil.full_name, pupil.student_number || "", classDrafts[pupil.id] || ""];
+    const parts = [pupil.full_name, pupil.student_number || "", classDrafts[pupil.id] || "", headDrafts[pupil.id] || ""];
     for (const subject of academicSubjects) {
       parts.push(subject.name, subjectDrafts[`${pupil.id}|${subject.id}`] || "");
     }
@@ -421,7 +439,7 @@ export function PrimaryCommentsDesk({
       if (!needle) return true;
       return pupilSearchBlob(pupil).includes(needle);
     });
-  }, [rows, query, gapsOnly, mode, classDrafts, subjectDrafts, activityDrafts, academicSubjects, cocurricularSubjects]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, query, gapsOnly, mode, classDrafts, headDrafts, subjectDrafts, activityDrafts, academicSubjects, cocurricularSubjects]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const withComment = rows.filter(({ pupil }) => !pupilHasGap(pupil.id)).length;
   const blank = rows.length - withComment;
@@ -430,6 +448,7 @@ export function PrimaryCommentsDesk({
     let count = 0;
     for (const { pupil } of rows) {
       if (mode === "class" && (classDrafts[pupil.id] || "") !== (classSaved[pupil.id] || "")) count += 1;
+      if (mode === "head" && (headDrafts[pupil.id] || "") !== (headSaved[pupil.id] || "")) count += 1;
       if (mode === "class" || mode === "subjects") {
         for (const subject of academicSubjects) {
           const key = `${pupil.id}|${subject.id}`;
@@ -444,7 +463,7 @@ export function PrimaryCommentsDesk({
       }
     }
     return count;
-  }, [rows, mode, academicSubjects, cocurricularSubjects, classDrafts, classSaved, subjectDrafts, subjectSaved, activityDrafts, activitySaved]);
+  }, [rows, mode, academicSubjects, cocurricularSubjects, classDrafts, classSaved, headDrafts, headSaved, subjectDrafts, subjectSaved, activityDrafts, activitySaved]);
 
   async function saveClassField(pupil: RollPupil, card: PrimaryClassCommentCard | null) {
     if (!termId || !selectedGroup || card?.status === "published") return;
@@ -468,6 +487,32 @@ export function PrimaryCommentsDesk({
     }
     setClassSaved((prev) => ({ ...prev, [key]: text }));
     setClassDrafts((prev) => ({ ...prev, [key]: text }));
+    setRowState((prev) => ({ ...prev, [key]: "saved" }));
+    startTransition(() => router.refresh());
+  }
+
+  async function saveHeadField(pupil: RollPupil, card: PrimaryClassCommentCard | null) {
+    if (!termId || !selectedGroup || card?.status === "published") return;
+    const key = pupil.id;
+    const text = (headDrafts[key] || "").trim();
+    if (text === (headSaved[key] || "").trim()) return;
+    setRowState((prev) => ({ ...prev, [key]: "saving" }));
+    setRowError((prev) => ({ ...prev, [key]: "" }));
+    const data = new FormData();
+    data.set("student_id", pupil.id);
+    data.set("term_id", termId);
+    data.set("class_code", selectedGroup.code);
+    data.set("stream", selectedGroup.stream);
+    data.set("campus", pupil.campus || card?.campus || "");
+    data.set("head_comment", text);
+    const outcome = await saveHeadComment(data).catch(() => ({ error: "Could not save." }));
+    if (outcome.error) {
+      setRowState((prev) => ({ ...prev, [key]: "error" }));
+      setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
+      return;
+    }
+    setHeadSaved((prev) => ({ ...prev, [key]: text }));
+    setHeadDrafts((prev) => ({ ...prev, [key]: text }));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
     startTransition(() => router.refresh());
   }
@@ -544,6 +589,7 @@ export function PrimaryCommentsDesk({
     setOk("");
     for (const { pupil, card } of rows) {
       if (mode === "class") await saveClassField(pupil, card);
+      if (mode === "head") await saveHeadField(pupil, card);
       if (mode === "class" || mode === "subjects") {
         for (const subject of academicSubjects) {
           await saveSubjectField(pupil, card, subject);
@@ -567,7 +613,7 @@ export function PrimaryCommentsDesk({
       stream: streamQuery(selected.stream),
       format,
       section: "primary",
-      mode: mode === "subjects" || mode === "other" ? mode : "class",
+      mode: mode === "subjects" || mode === "other" || mode === "head" ? mode : "class",
     });
     if (mode === "subjects" && academicSubjects[0]?.id) params.set("subject", academicSubjects[0].id);
     if (mode === "other" && cocurricularSubjects.length) params.set("slot", "1");
@@ -803,10 +849,16 @@ export function PrimaryCommentsDesk({
         ) : editable ? (
           <textarea
             value={value}
-            rows={kind === "class" || kind === "activity" ? 2 : 1}
+            rows={2}
             maxLength={2000}
             disabled={disabled || pending || Boolean(busy)}
-            placeholder={kind === "class" ? "Class teacher remark…" : `${label} remark…`}
+            placeholder={
+              kind === "class"
+                ? "Class teacher remark…"
+                : kind === "head"
+                  ? "Head teacher remark…"
+                  : `${label} remark…`
+            }
             aria-label={`${label} comment`}
             onChange={(event) => {
               onChange(event.target.value);
@@ -832,7 +884,7 @@ export function PrimaryCommentsDesk({
 
   const title = selectedGroup ? classLabel(selectedGroup.code, selectedGroup.stream, selectedGroup.campus) : "Primary comments";
   const modeHint =
-    mode === "subjects" ? " · All subjects" : mode === "other" ? " · Other subjects" : " · All comments";
+    mode === "subjects" ? " · All subjects" : mode === "other" ? " · Other subjects" : mode === "head" ? " · Head Teacher" : " · All comments";
 
   if (!termId || !groups.length) {
     return (
@@ -1018,6 +1070,7 @@ export function PrimaryCommentsDesk({
             { id: "class" as const, label: "Class teacher", icon: "fa-user" },
             { id: "subjects" as const, label: "Subjects", icon: "fa-book" },
             { id: "other" as const, label: "Other subjects", icon: "fa-futbol" },
+            { id: "head" as const, label: "Head Teacher", icon: "fa-user-tie" },
           ]).map((tab) => (
             <button
               key={tab.id}
@@ -1072,20 +1125,23 @@ export function PrimaryCommentsDesk({
                     <span className="ncm-col-learner">Learner</span>
                     <span className="ncm-col-status">Status</span>
                     <span className="ncm-col-comment">
-                      {mode === "class" ? "All comments" : mode === "subjects" ? "Subject comments" : "Other subjects"}
+                      {mode === "class" ? "All comments" : mode === "subjects" ? "Subject comments" : mode === "head" ? "Head Teacher" : "Other subjects"}
                     </span>
                   </div>
                   <ul className="ncm-rows">
                     {filtered.map(({ pupil, card, index }) => {
                       const editable = card?.status !== "published";
                       const classValue = classDrafts[pupil.id] ?? "";
+                      const headValue = headDrafts[pupil.id] ?? "";
                       const hasAny =
                         mode === "other"
                           ? cocurricularSubjects.some((_, index) => (activityDrafts[`${pupil.id}|${index + 1}`] || "").trim())
                           : mode === "subjects"
                             ? academicSubjects.some((subject) => (subjectDrafts[`${pupil.id}|${subject.id}`] || "").trim())
-                            : Boolean(classValue.trim())
-                              || academicSubjects.some((subject) => (subjectDrafts[`${pupil.id}|${subject.id}`] || "").trim());
+                            : mode === "head"
+                              ? Boolean(headValue.trim())
+                              : Boolean(classValue.trim())
+                                || academicSubjects.some((subject) => (subjectDrafts[`${pupil.id}|${subject.id}`] || "").trim());
                       const pillStatus = card?.status || "";
                       return (
                         <li
@@ -1189,6 +1245,19 @@ export function PrimaryCommentsDesk({
                               ) : (
                                 <p className="is-blank">No other subjects are set for this class.</p>
                               )
+                            ) : null}
+
+                            {mode === "head" ? (
+                              renderField({
+                                kind: "head",
+                                label: "Head Teacher",
+                                fieldKey: pupil.id,
+                                value: headValue,
+                                saved: headSaved[pupil.id] ?? "",
+                                editable,
+                                onChange: (next) => setHeadDrafts((prev) => ({ ...prev, [pupil.id]: next })),
+                                onBlur: () => void saveHeadField(pupil, card),
+                              })
                             ) : null}
                           </div>
                         </li>

@@ -120,6 +120,16 @@ describe("ProxyStore + optimistic writes", () => {
     expect(store.getEntity("u1", "club_attendance", id!)?.status).toBe("present");
   });
 
+  it("ingests report assessment parts that have no id column", () => {
+    const row = { report_card_id: "card", subject_id: "maths", set_key: "midterm", score: 70, label: "Midterm" };
+    store.ingestJsonArray("u1", "report_line_parts", [row]);
+    const id = localEntityId("report_line_parts", row);
+    expect(id).toBe("card::maths::midterm");
+    expect(store.getEntity("u1", "report_line_parts", id!)?.score).toBe(70);
+    const stamped = assignCompositeIds("report_line_parts", row) as { id: string };
+    expect(stripSyntheticIds("report_line_parts", stamped)).toEqual(row);
+  });
+
   it("applies offline insert then keeps pending outbox", () => {
     const result = applyOptimisticWrite(
       store,

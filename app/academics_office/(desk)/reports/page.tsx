@@ -11,6 +11,9 @@ export const metadata = { title: "Report cards" };
 
 type Card = { id: string; student_id: string; status: string; class_code: string | null; stream: string | null; campus: string | null; overall_score: number | null; report_title?: string | null };
 
+/** "Generate report cards" runs here and waits on the AI comment writer, so allow a long server action. */
+export const maxDuration = 300;
+
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ campus?: string }> }) {
   const query = await searchParams;
   const opened = await openAcademics();

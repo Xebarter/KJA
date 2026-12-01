@@ -20,6 +20,9 @@ type Card = {
   report_title?: string | null;
 };
 
+/** "Generate report cards" runs here and waits on the AI comment writer, so allow a long server action. */
+export const maxDuration = 300;
+
 export default async function TeacherReportsPage() {
   const teacher = await requireTeacher();
   if ("error" in teacher) return <AcademicsGate title="Report cards" state={{ notice: "auth", message: teacher.error }} />;

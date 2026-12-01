@@ -1198,16 +1198,16 @@ article.acd-sheet.is-primary {
   --primary-header-red: #e11d48;
   --primary-header-red-deep: #be123c;
   --primary-header-cream: #fff9ee;
-  --primary-header-ink: #152028;
-  --primary-header-muted: #5c4a2e;
+  --primary-header-ink: #0c1218;
+  --primary-header-muted: #3a2c14;
   --origin-primary: #2463a6;
-  --origin-primary-deep: #194878;
+  --origin-primary-deep: #123a66;
   --origin-gold: #f2be35;
-  --origin-gold-deep: #8a6400;
+  --origin-gold-deep: #6d4e00;
   --origin-cream: #fffefa;
-  --origin-ink: #253347;
+  --origin-ink: #101820;
   --sheet-ink: var(--origin-ink);
-  --sheet-muted: #5b6878;
+  --sheet-muted: #243040;
   --sheet-border: rgba(36, 99, 166, .25);
   --sheet-cream: var(--origin-cream);
   --sheet-gold: var(--origin-gold);
@@ -1279,7 +1279,7 @@ article.acd-sheet.is-lower-primary .acd-sheet-edge-watermarks .is-bottom {
   opacity: .12;
 }
 article.acd-sheet.is-upper-primary .acd-sheet-edge-watermarks .is-bottom {
-  bottom: 0;
+  bottom: 6mm;
   left: 0;
   width: 100%;
   height: auto;
@@ -1287,7 +1287,7 @@ article.acd-sheet.is-upper-primary .acd-sheet-edge-watermarks .is-bottom {
   margin: 0;
   object-fit: contain;
   object-position: center bottom;
-  opacity: .26;
+  opacity: .18;
 }
 article.acd-sheet.is-primary .acd-sheet-banner {
   border-top: 3px solid var(--primary-header-gold);
@@ -1371,7 +1371,7 @@ article.acd-sheet.is-primary .acd-sheet-title h2::after {
   background: linear-gradient(90deg, var(--primary-header-green), var(--primary-header-gold), var(--primary-header-red));
 }
 article.acd-sheet.is-primary {
-  --primary-title-indigo: #103b8c;
+  --primary-title-indigo: #071433;
 }
 article.acd-sheet.is-primary .acd-sheet-term {
   color: var(--primary-title-indigo);
@@ -1408,18 +1408,21 @@ article.acd-sheet.is-primary .acd-sheet-fees h3,
 article.acd-sheet.is-primary .acd-sheet-sign-label {
   font-weight: 800 !important;
 }
-/* ——— Primary academic record: faint gold-and-green header, quiet body ——— */
+/* ——— Primary academic record: walnut header, quiet body ——— */
 article.acd-sheet.is-primary {
-  --rec-navy: #17386a;
-  --rec-navy-deep: #0f2a50;
-  --rec-navy-ink: #12305a;
-  --rec-head: #fff4cc;
-  --rec-head-result: #ffe7a6;
-  --rec-head-band: #dff6e8;
-  --rec-head-ink: #103b8c;
-  --rec-head-muted: #103b8c;
-  --rec-gold: #f2be35;
-  --rec-gold-soft: #f6d98a;
+  --rec-navy: #071433;
+  --rec-navy-deep: #041026;
+  --rec-navy-ink: #071433;
+  --rec-head: #a67c52;
+  --rec-head-top: #f8f1e7;
+  --rec-head-result: #7d5a3c;
+  --rec-head-result-top: #efe0cc;
+  --rec-head-band: #947052;
+  --rec-head-band-top: #f3e6d4;
+  --rec-head-ink: #3f2918;
+  --rec-head-muted: #3f2918;
+  --rec-gold: #6b4423;
+  --rec-gold-soft: #a07850;
   --rec-line: #e3e9f1;
   --rec-zebra: #f6f8fb;
   --rec-result: #eef3fa;
@@ -1441,10 +1444,10 @@ article.acd-sheet.is-primary .acd-sheet-record col.c-sign { width: 3.3rem; }
 /* Header */
 article.acd-sheet.is-primary .acd-sheet-record thead th {
   padding: .5rem .4rem .45rem;
-  border-bottom: 1.5px solid var(--rec-gold);
-  border-left: 1px solid rgba(36, 56, 79, .08);
+  border-bottom: 2px solid var(--rec-gold);
+  border-left: 1px solid rgba(63, 41, 24, .16);
   border-radius: 0;
-  background: linear-gradient(180deg, #fffdf6 0%, var(--rec-head) 100%);
+  background: linear-gradient(180deg, var(--rec-head-top) 0%, var(--rec-head) 100%);
   color: var(--rec-head-ink);
   font-size: .66rem;
   font-weight: 800;
@@ -1477,18 +1480,18 @@ article.acd-sheet.is-primary .acd-sheet-record thead th.is-sign {
   text-align: center;
   white-space: nowrap;
 }
-/* Result columns sit a touch deeper in the same gold. */
+/* Result columns sit a touch deeper in the same walnut. */
 article.acd-sheet.is-primary .acd-sheet-record thead th.is-score,
 article.acd-sheet.is-primary .acd-sheet-record thead th.is-grade {
-  background: linear-gradient(180deg, #fff8df 0%, var(--rec-head-result) 100%);
-  border-left-color: rgba(36, 56, 79, .1);
+  background: linear-gradient(180deg, var(--rec-head-result-top) 0%, var(--rec-head-result) 100%);
+  border-left-color: rgba(63, 41, 24, .18);
 }
-article.acd-sheet.is-primary .acd-sheet-record thead th.is-grade { border-left-color: rgba(36, 56, 79, .08); }
+article.acd-sheet.is-primary .acd-sheet-record thead th.is-grade { border-left-color: rgba(63, 41, 24, .14); }
 /* Group band over the assessment columns. */
 article.acd-sheet.is-primary .acd-sheet-record thead th.is-group {
   padding: .26rem .4rem;
-  border-bottom: 1px solid rgba(242, 190, 53, .7);
-  background: linear-gradient(180deg, #f3fbf6 0%, var(--rec-head-band) 100%);
+  border-bottom: 1px solid rgba(107, 68, 35, .5);
+  background: linear-gradient(180deg, var(--rec-head-band-top) 0%, var(--rec-head-band) 100%);
   color: var(--rec-head-muted);
   font-size: .56rem;
   font-weight: 800;
@@ -1520,8 +1523,8 @@ article.acd-sheet.is-primary .acd-sheet-record thead th.is-set .acd-sheet-col-we
   padding: .04rem .32rem;
   border-radius: 999px;
   background: #fff;
-  box-shadow: inset 0 0 0 1px rgba(180, 148, 70, .4);
-  color: #7a6230;
+  box-shadow: inset 0 0 0 1px rgba(107, 68, 35, .5);
+  color: #3f2918;
   font-size: .54rem;
   font-weight: 700;
   letter-spacing: .02em;
@@ -1572,9 +1575,9 @@ article.acd-sheet.is-primary .acd-sheet-record tbody tr td.is-set,
 article.acd-sheet.is-primary .acd-sheet-record tbody tr td.is-set.is-high,
 article.acd-sheet.is-primary .acd-sheet-record tbody tr td.is-set.is-mid,
 article.acd-sheet.is-primary .acd-sheet-record tbody tr td.is-set.is-low {
-  color: #2b3b52;
+  color: #101820;
   font-size: .84rem;
-  font-weight: 600;
+  font-weight: 800;
   text-align: center;
 }
 article.acd-sheet.is-primary .acd-sheet-record table.is-dense tbody tr td.is-set { font-size: .76rem; }
@@ -1592,7 +1595,7 @@ article.acd-sheet.is-primary .acd-sheet-record tbody tr td.is-note {
   width: auto;
   max-width: none;
   padding-left: .5rem;
-  color: #34455c;
+  color: #101820;
   font-size: .78rem;
   font-weight: 600;
   line-height: 1.25;
@@ -1650,6 +1653,10 @@ article.acd-sheet .acd-sheet-colkey b {
   font-weight: 800;
   letter-spacing: .05em;
 }
+article.acd-sheet.is-primary .acd-sheet-colkey {
+  justify-content: flex-end;
+  text-align: right;
+}
 article.acd-sheet.is-primary .acd-sheet-scale li {
   border-color: rgba(36, 99, 166, .18);
   background: #fff;
@@ -1695,7 +1702,25 @@ article.acd-sheet.is-primary .acd-sheet-fees > div:last-child h3 {
   color: var(--primary-title-indigo);
 }
 article.acd-sheet.is-primary .acd-sheet-report h3 em {
-  color: var(--sheet-muted);
+  color: #0b5a32;
+}
+article.acd-sheet.is-primary .acd-sheet-pupil h3,
+article.acd-sheet.is-primary .acd-sheet-kampala,
+article.acd-sheet.is-primary .acd-sheet-contact,
+article.acd-sheet.is-primary .acd-sheet-place,
+article.acd-sheet.is-primary .acd-sheet-figures dd,
+article.acd-sheet.is-primary .acd-sheet-report p,
+article.acd-sheet.is-primary .acd-sheet-principal p,
+article.acd-sheet.is-primary .acd-sheet-fee-list dt,
+article.acd-sheet.is-primary .acd-sheet-fee-list dd,
+article.acd-sheet.is-primary .acd-sheet-scale span,
+article.acd-sheet.is-primary .acd-sheet-colkey,
+article.acd-sheet.is-primary .acd-sheet-sign-hint,
+article.acd-sheet.is-primary .acd-sheet-coco-table td {
+  color: #101820;
+}
+article.acd-sheet.is-primary .acd-sheet-colkey b {
+  color: #6d4e00;
 }
 article.acd-sheet.is-primary .acd-sheet-report p.is-blank,
 article.acd-sheet.is-primary .acd-sheet-principal p.is-blank {
@@ -1758,13 +1783,14 @@ article.acd-sheet.is-primary .acd-sheet-sign-img {
   display: block;
   width: 100%;
   max-width: 100%;
-  height: 1.55rem;
-  margin: 0.12rem 0 0.04rem;
+  height: 2.35rem;
+  margin: 0.12rem 0 0;
   object-fit: contain;
   object-position: left bottom;
 }
 article.acd-sheet.is-primary .acd-sheet-sign-img.is-principal-signature {
-  height: 2.35rem;
+  height: 3.05rem;
+  margin-bottom: 0;
 }
 article.acd-sheet.is-primary .acd-sheet-sign-line {
   margin: 0.45rem 0 0.1rem;
@@ -1820,71 +1846,84 @@ article.acd-sheet.is-primary.is-lower-primary .acd-sheet-signs > div,
 article.acd-sheet.is-primary.is-upper-primary .acd-sheet-signs > div {
   background: linear-gradient(180deg, rgba(251, 250, 249, .38), rgba(255, 255, 255, .46));
 }
-/* Lower primary is one A4 page. These trims are small enough to keep the same card. */
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-banner {
+/* Fit level 1: a gentle trim so a long card still fits one A4 page without looking crowded. */
+article.acd-sheet.is-primary.fit-1 .acd-sheet-record thead th { padding: .34rem .32rem .3rem; }
+article.acd-sheet.is-primary.fit-1 .acd-sheet-record tbody tr td { padding-top: .17rem; padding-bottom: .17rem; }
+article.acd-sheet.is-primary.fit-1 .acd-sheet-record tbody tr td.is-note { line-height: 1.22; }
+article.acd-sheet.is-primary.fit-1 .acd-sheet-record tfoot th,
+article.acd-sheet.is-primary.fit-1 .acd-sheet-record tfoot td { padding-top: .16rem; padding-bottom: .16rem; }
+article.acd-sheet.is-primary.fit-1 .acd-sheet-lower { gap: .4rem; }
+article.acd-sheet.is-primary.fit-1 .acd-sheet-coco-table thead th,
+article.acd-sheet.is-primary.fit-1 .acd-sheet-coco-table td { padding-top: .18rem; padding-bottom: .18rem; }
+article.acd-sheet.is-primary.fit-1 .acd-sheet-fees > div { padding-top: .3rem; padding-bottom: .32rem; }
+article.acd-sheet.is-primary.fit-1 .acd-sheet-fee-list div { padding-top: .07rem; padding-bottom: .07rem; }
+/* Fit level 2 (cumulative with level 1; set by lib/report-sheet-fit.ts only when needed): trim the masthead. */
+article.acd-sheet.is-primary.fit-2 .acd-sheet-banner {
   grid-template-columns: 4.7rem minmax(0, 1fr) 4.7rem;
   column-gap: .85rem;
   padding: .68rem 1.15rem .58rem;
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-crest {
+article.acd-sheet.is-primary.fit-2 .acd-sheet-crest {
   width: 4.7rem;
   height: 4.7rem;
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-portrait {
+article.acd-sheet.is-primary.fit-2 .acd-sheet-portrait {
   width: 4.05rem;
   height: 5.05rem;
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-established { margin-bottom: .16rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-academy { margin-top: .18rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-school::after { margin-top: .28rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-contact { margin-top: .28rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-rules { height: 6px; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-title { padding: .4rem 1.15rem .42rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-identity { padding: .22rem 0 .16rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-pupil h3 { margin-top: .08rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record { padding-top: .22rem; padding-bottom: .04rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record > .acd-sheet-kicker { margin-bottom: .16rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record thead th { padding: .2rem .26rem .14rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td,
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tfoot th,
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tfoot td {
-  padding-top: .1rem;
-  padding-bottom: .1rem;
-}
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record tbody tr td.is-note { line-height: 1.16; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-lower { gap: .28rem; margin-top: .22rem; margin-bottom: .2rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-scale ol { margin-top: .22rem; gap: .22rem .36rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table { margin-top: .2rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table thead th,
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table td { padding: .12rem .4rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-coco-table td.is-coco-note {
+article.acd-sheet.is-primary.fit-2 .acd-sheet-established { margin-bottom: .16rem; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-academy { margin-top: .18rem; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-school::after { margin-top: .28rem; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-contact { margin-top: .28rem; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-rules { height: 6px; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-title { padding: .4rem 1.15rem .42rem; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-identity { padding: .22rem 0 .16rem; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-pupil h3 { margin-top: .08rem; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-record { padding-top: .22rem; padding-bottom: .04rem; }
+article.acd-sheet.is-primary.fit-2 .acd-sheet-record > .acd-sheet-kicker { margin-bottom: .16rem; }
+/* Fit level 3 (cumulative): trim the lower block (scale, co-curricular, comments, signatures, fees). */
+article.acd-sheet.is-primary.fit-3 .acd-sheet-lower { gap: .28rem; margin-top: .22rem; margin-bottom: .2rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-scale ol { margin-top: .22rem; gap: .22rem .36rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-coco-table { margin-top: .2rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-coco-table thead th,
+article.acd-sheet.is-primary.fit-3 .acd-sheet-coco-table td { padding: .12rem .4rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-coco-table td.is-coco-note {
   min-height: 0;
   max-height: 2.15rem;
   line-height: 1.16;
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-report h3,
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-principal h3 { padding-bottom: .08rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-report p,
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-principal p {
+article.acd-sheet.is-primary.fit-3 .acd-sheet-report h3,
+article.acd-sheet.is-primary.fit-3 .acd-sheet-principal h3 { padding-bottom: .08rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-report p,
+article.acd-sheet.is-primary.fit-3 .acd-sheet-principal p {
   margin-top: .1rem;
   line-height: 1.18;
 }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-report p.has-copy,
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-report p.is-blank { min-height: 1.2rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-principal p.is-blank { min-height: 1.05rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-closing { margin-top: .08rem; row-gap: .28rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-signs { margin-top: .08rem; gap: .28rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-signs > div { padding: .16rem .32rem .18rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-sign-img { height: 1.15rem; margin: .04rem 0 0; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-sign-img.is-principal-signature { height: 1.65rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-sign-line { margin: .22rem 0 .04rem; min-height: .55rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fees { margin-top: .08rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fees > div { padding: .2rem .42rem .22rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fee-list { margin-top: .16rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fee-list div { padding: .04rem 0; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-fee-list .is-total { margin-top: .06rem; padding-top: .12rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-next { margin-top: .18rem; }
-article.acd-sheet.is-primary.is-lower-primary .acd-sheet-edge::after { height: 6px; margin-top: .12rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-report p.has-copy,
+article.acd-sheet.is-primary.fit-3 .acd-sheet-report p.is-blank { min-height: 1.2rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-principal p.is-blank { min-height: 1.05rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-closing { margin-top: .08rem; row-gap: .28rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-signs { margin-top: .08rem; gap: .28rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-signs > div { padding: .16rem .32rem .18rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-sign-img { height: 1.15rem; margin: .04rem 0 0; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-sign-img.is-principal-signature { height: 1.65rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-sign-line { margin: .22rem 0 .04rem; min-height: .55rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-fees { margin-top: .08rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-fees > div { padding: .2rem .42rem .22rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-fee-list { margin-top: .16rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-fee-list div { padding: .04rem 0; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-fee-list .is-total { margin-top: .06rem; padding-top: .12rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-next { margin-top: .18rem; }
+article.acd-sheet.is-primary.fit-3 .acd-sheet-edge::after { height: 6px; margin-top: .12rem; }
+/* Fit level 4 (cumulative): tighten the marks table rows last. */
+article.acd-sheet.is-primary.fit-4 .acd-sheet-record thead th { padding: .2rem .26rem .14rem; }
+article.acd-sheet.is-primary.fit-4 .acd-sheet-record tbody tr td,
+article.acd-sheet.is-primary.fit-4 .acd-sheet-record tfoot th,
+article.acd-sheet.is-primary.fit-4 .acd-sheet-record tfoot td {
+  padding-top: .1rem;
+  padding-bottom: .1rem;
+}
+article.acd-sheet.is-primary.fit-4 .acd-sheet-record tbody tr td.is-note { line-height: 1.16; }
 article.acd-sheet.is-primary .acd-sheet-edge::after {
   content: "";
   display: block;
@@ -2269,7 +2308,8 @@ article.acd-sheet.is-nursery-dsba .acd-nur-sign-img {
   object-position: left bottom;
 }
 article.acd-sheet.is-nursery-dsba .acd-nur-sign-img.is-principal-signature {
-  height: 2.35rem;
+  height: 3.05rem;
+  margin-bottom: 0;
 }
 article.acd-sheet.is-nursery-dsba .acd-nur-sign-line {
   margin: .45rem 0 .1rem;
@@ -2496,7 +2536,7 @@ article.acd-sheet.is-nursery-dsba .acd-nur-fees {
     margin: .1rem 0 .05rem;
   }
   article.acd-sheet.is-nursery-dsba .acd-sheet-page-2 .acd-nur-sign-img.is-principal-signature {
-    height: 1.95rem;
+    height: 2.6rem;
   }
   article.acd-sheet.is-nursery-dsba .acd-sheet-page-2 .acd-nur-sign-line {
     margin: .35rem 0 .1rem;
@@ -2658,11 +2698,11 @@ article.acd-sheet.is-nursery-dsba .acd-nur-fees {
     padding: .28rem .38rem .32rem;
   }
   article.acd-sheet.is-primary .acd-sheet-sign-img {
-    height: 1.35rem;
-    margin: .08rem 0 .04rem;
+    height: 2.15rem;
+    margin: .08rem 0 0;
   }
   article.acd-sheet.is-primary .acd-sheet-sign-img.is-principal-signature {
-    height: 1.95rem;
+    height: 2.6rem;
   }
   article.acd-sheet.is-primary .acd-sheet-sign-line {
     margin: .35rem 0 .08rem;
@@ -2672,7 +2712,8 @@ article.acd-sheet.is-nursery-dsba .acd-nur-fees {
   /* Pull the lower primary card back onto a single A4 page. */
   article.acd-sheet.is-primary.is-lower-primary .acd-sheet-identity { margin-left: 10mm; margin-right: 10mm; }
   article.acd-sheet.is-primary.is-lower-primary .acd-sheet-record { padding-left: 10mm; padding-right: 10mm; }
-  article.acd-sheet.is-primary.is-lower-primary .acd-sheet-lower {
+  article.acd-sheet.is-primary.is-lower-primary .acd-sheet-lower { margin-left: 10mm; margin-right: 10mm; }
+  article.acd-sheet.is-primary.fit-3 .acd-sheet-lower {
     gap: .2rem;
     margin: .12rem 10mm 1mm;
   }
@@ -2737,4 +2778,19 @@ article.acd-sheet.is-nursery-dsba .acd-nur-fees {
 }
 @media (prefers-reduced-motion: reduce) {
   article.acd-sheet tbody tr td { transition: none; }
+}
+
+/*
+ * Print / PDF: soft blurred drop shadows (alpha 4-6%) are invisible on paper, but Chromium turns every
+ * one into a full-sheet bitmap in the PDF, roughly doubling build time and file size. Ring borders
+ * (spread-only shadows) stay: they are drawn as vector shapes.
+ */
+@media print {
+  article.acd-sheet,
+  article.acd-sheet.is-primary,
+  article.acd-sheet .acd-sheet-table-wrap,
+  article.acd-sheet.is-primary .acd-sheet-table-wrap,
+  article.acd-sheet.is-nursery-dsba .acd-nur-domain {
+    box-shadow: none !important;
+  }
 }

@@ -99,6 +99,24 @@ function filterStream<T extends { stream: string }>(rows: T[], stream?: string) 
   return rows.filter((row) => streamOf(row.stream) === want);
 }
 
+export async function loadPrimaryHeadComments(
+  supabase: SupabaseClient,
+  input: { termId: string; classCode?: string; stream?: string; studentIds?: string[] },
+): Promise<PrimaryClassCommentRow[]> {
+  const rows = await pullInChunks(input.studentIds, async (slice) => {
+    let query = supabase
+      .from("primary_head_comments")
+      .select("id, student_id, term_id, campus, class_code, stream, comment, updated_at")
+      .eq("term_id", input.termId);
+    if (input.classCode) query = query.eq("class_code", input.classCode);
+    if (slice?.length) query = query.in("student_id", slice);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return (data || []) as PrimaryClassCommentRow[];
+  });
+  return filterStream(rows, input.stream);
+}
+
 export async function loadPrimaryClassComments(
   supabase: SupabaseClient,
   input: { termId: string; classCode?: string; stream?: string; studentIds?: string[] },
@@ -152,6 +170,29 @@ export async function loadPrimaryActivityComments(
     return (data || []) as PrimaryActivityCommentRow[];
   });
   return filterStream(rows, input.stream);
+}
+
+export async function upsertPrimaryHeadComments(
+  supabase: SupabaseClient,
+  entries: PrimaryClassCommentUpsert[],
+) {
+  if (!entries.length) return;
+  const now = new Date().toISOString();
+  const payload = entries.map((entry) => ({
+    student_id: entry.student_id,
+    term_id: entry.term_id,
+    campus: operationalCampus(entry.campus),
+    class_code: entry.class_code ?? null,
+    stream: streamOf(entry.stream),
+    comment: trimComment(entry.comment),
+    updated_at: now,
+    updated_by: entry.updated_by ?? null,
+  }));
+  for (let index = 0; index < payload.length; index += 40) {
+    const slice = payload.slice(index, index + 40);
+    const { error } = await supabase.from("primary_head_comments").upsert(slice, { onConflict: "student_id,term_id" });
+    if (error) throw new Error(error.message);
+  }
 }
 
 export async function upsertPrimaryClassComments(
@@ -230,6 +271,45 @@ export async function upsertPrimaryActivityComments(
     const { error } = await supabase
       .from("primary_activity_comments")
       .upsert(slice, { onConflict: "student_id,term_id,slot" });
+    if (error) throw new Error(error.message);
+  }
+}
+
+export async function mirrorPrimaryHeadCommentsOntoCards(
+  supabase: SupabaseClient,
+  input: {
+    termId: string;
+    studentIds: string[];
+    commentsByStudent: Map<string, string | null>;
+    clearBlank?: boolean;
+  },
+) {
+  if (!input.studentIds.length) return;
+  const cards: { id: string; student_id: string; status: string; head_comment: string | null }[] = [];
+  for (let index = 0; index < input.studentIds.length; index += 80) {
+    const slice = input.studentIds.slice(index, index + 80);
+    const { data, error } = await supabase
+      .from("report_cards")
+      .select("id, student_id, status, head_comment")
+      .eq("term_id", input.termId)
+      .in("student_id", slice);
+    if (error) throw new Error(error.message);
+    cards.push(...((data || []) as typeof cards));
+  }
+
+  const now = new Date().toISOString();
+  for (const card of cards) {
+    if (card.status === "published") continue;
+    if (!input.commentsByStudent.has(card.student_id)) continue;
+    const next = input.commentsByStudent.get(card.student_id) ?? null;
+    const trimmed = trimComment(next);
+    if (!input.clearBlank && trimmed === null && !(card.head_comment || "").trim()) continue;
+    if ((card.head_comment || "").trim() === (trimmed || "")) continue;
+    const { error } = await supabase
+      .from("report_cards")
+      .update({ head_comment: trimmed, updated_at: now })
+      .eq("id", card.id)
+      .neq("status", "published");
     if (error) throw new Error(error.message);
   }
 }
@@ -396,6 +476,28 @@ export async function mirrorPrimaryActivityCommentsOntoSlots(
   }
 }
 
+/** Map student_id → head-teacher comment for prepare / print. */
+export async function primaryHeadCommentMapForTerm(
+  supabase: SupabaseClient,
+  termId: string,
+  studentIds: string[],
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (!studentIds.length) return map;
+  try {
+    const rows = await loadPrimaryHeadComments(supabase, { termId, studentIds });
+    for (const row of rows) {
+      const text = (row.comment || "").trim();
+      if (text) map.set(row.student_id, text);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/primary_head_comments|schema cache|does not exist/i.test(message)) return map;
+    throw error;
+  }
+  return map;
+}
+
 /** Map student_id → class comment for prepare / print. */
 export async function primaryClassCommentMapForTerm(
   supabase: SupabaseClient,
@@ -463,7 +565,7 @@ export async function primaryActivityCommentMapForTerm(
 }
 
 export function isPrimaryStoreMissing(message: string) {
-  return /primary_class_comments|primary_subject_comments|primary_activity_comments|schema cache|does not exist/i.test(
+  return /primary_class_comments|primary_head_comments|primary_subject_comments|primary_activity_comments|schema cache|does not exist/i.test(
     message,
   );
 }

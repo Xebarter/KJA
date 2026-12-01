@@ -132,6 +132,64 @@ export async function saveTeacherPrimaryClassComment(formData: FormData): Promis
   return { ok: "Comment saved." };
 }
 
+export async function saveTeacherPrimaryHeadComment(formData: FormData): Promise<Result> {
+  const teacher = await requireTeacher();
+  if ("error" in teacher) return { error: teacher.error };
+
+  const studentId = String(formData.get("student_id") || "").trim();
+  const termId = String(formData.get("term_id") || "").trim();
+  const classCode = String(formData.get("class_code") || "").trim();
+  const stream = streamOf(String(formData.get("stream") || ""));
+  const campus = String(formData.get("campus") || "").trim();
+  if (!isUuid(studentId) || !isUuid(termId)) {
+    return { error: "This learner could not be matched for the current term." };
+  }
+  if (!classCode || classSection(classCode) !== "primary") {
+    return { error: "Primary comments can only be saved for primary classes." };
+  }
+  if (!leadsClass(teacher.classes, classCode, stream, campus)) {
+    return { error: "Only the class teacher for this stream can save these comments." };
+  }
+
+  const { data: card, error: cardError } = await teacher.supabase
+    .from("report_cards")
+    .select("id, status")
+    .eq("student_id", studentId)
+    .eq("term_id", termId)
+    .maybeSingle();
+  if (cardError) return { error: cardError.message };
+  if (card?.status === "published") {
+    return { error: "Published report cards stay as they were issued." };
+  }
+
+  const comment = String(formData.get("head_comment") || "").trim().slice(0, 2000);
+  try {
+    const { upsertPrimaryHeadComments, mirrorPrimaryHeadCommentsOntoCards } = await import("@/lib/primary-report-comments");
+    await upsertPrimaryHeadComments(teacher.supabase, [
+      {
+        student_id: studentId,
+        term_id: termId,
+        campus: campus || null,
+        class_code: classCode,
+        stream,
+        comment: comment || null,
+        updated_by: teacher.user.id,
+      },
+    ]);
+    await mirrorPrimaryHeadCommentsOntoCards(teacher.supabase, {
+      termId,
+      studentIds: [studentId],
+      commentsByStudent: new Map([[studentId, comment || null]]),
+      clearBlank: true,
+    });
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Comment could not be saved." };
+  }
+
+  refreshTeacherComments();
+  return { ok: "Comment saved." };
+}
+
 export async function saveTeacherPrimarySubjectComment(formData: FormData): Promise<Result> {
   const teacher = await requireTeacher();
   if ("error" in teacher) return { error: teacher.error };

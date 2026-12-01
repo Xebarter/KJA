@@ -78,12 +78,19 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
       ? (await supabase.from("report_card_activities").select("slot, activity_name, level").eq("report_card_id", id).order("slot")).data
       : activityQuery.data;
 
-  const [reportCard, matesQuery] = await Promise.all([
-    loadReportCardsByIds(supabase, { cardIds: [id] }).then((cards) => cards[0]),
-    card.class_code
-      ? supabase.from("report_cards").select("id, student_id, students(full_name)").eq("term_id", card.term_id).eq("class_code", card.class_code).eq("stream", card.stream || "")
-      : Promise.resolve({ data: [] as Mate[], error: null }),
-  ]);
+  let reportCard: Awaited<ReturnType<typeof loadReportCardsByIds>>[number] | undefined;
+  let matesQuery: { data: Mate[] | null; error: { message: string } | null };
+  try {
+    [reportCard, matesQuery] = await Promise.all([
+      loadReportCardsByIds(supabase, { cardIds: [id] }).then((cards) => cards[0]),
+      card.class_code
+        ? supabase.from("report_cards").select("id, student_id, students(full_name)").eq("term_id", card.term_id).eq("class_code", card.class_code).eq("stream", card.stream || "")
+        : Promise.resolve({ data: [] as Mate[], error: null }),
+    ]);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Couldn't open this report card.";
+    return <AcademicsGate title="Report card" state={{ notice: "schema", message }} />;
+  }
   if (!reportCard) notFound();
   const photos = await loadReportCardPhotos([reportCard]);
   const portrait = reportPortraitFromBytes(photos.get(id), reportCard.pupil_name);

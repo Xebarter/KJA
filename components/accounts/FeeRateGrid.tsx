@@ -8,7 +8,7 @@ import { Feedback, useOfficeAction } from "@/components/accounts/client";
 import { ACCOUNTS_BASE, amount, type FeeItem, type FeeRate } from "@/lib/accounts-format";
 import { SCHOOL_CLASSES } from "@/lib/students";
 
-type TermOption = { id: string; label: string };
+type TermOption = { id: string; label: string; rates?: number };
 
 const key = (itemId: string, classCode: string) => `${itemId}:${classCode}`;
 const digits = (text: string) => text.replace(/[^\d]/g, "").slice(0, 12);
@@ -74,6 +74,12 @@ export function FeeRateGrid({
       const fallback = campus ? shared.get(key(item.id, classCode)) : undefined;
       return sum + (own ? Number(own) : fallback ?? 0);
     }, 0);
+  /** Report cards print the website tuition for a class that has no rate in any item. */
+  const websiteFor = (classCode: string) => {
+    const published = website?.[classCode];
+    return published && !rowTotal(classCode) ? published : undefined;
+  };
+  const rateCount = (name: string) => rates.filter((rate) => rate.campus === name).length;
 
   if (!items.length) {
     return <p className="app-muted">Add a fee item such as Tuition first, then set what each class pays here.</p>;
@@ -86,7 +92,7 @@ export function FeeRateGrid({
           <label className="ofc-finder-field">
             <span>Term</span>
             <select value={termId} onChange={(event) => go({ term: event.target.value })}>
-              {terms.map((term) => <option key={term.id} value={term.id}>{term.label}</option>)}
+              {terms.map((term) => <option key={term.id} value={term.id}>{term.label}{term.rates ? ` (${term.rates} fees set)` : " (none set)"}</option>)}
             </select>
           </label>
           <div className="set-campuses">
@@ -102,6 +108,7 @@ export function FeeRateGrid({
                   onClick={() => go({ campus: name })}
                 >
                   {name || "All campuses"}
+                  {rateCount(name) ? <small> ({rateCount(name)})</small> : null}
                 </button>
               ))}
             </div>
@@ -137,7 +144,8 @@ export function FeeRateGrid({
                   </th>
                   {items.map((item) => {
                     const k = key(item.id, entry.code);
-                    const fallback = campus ? shared.get(k) : undefined;
+                    const published = item.kind === "tuition" ? websiteFor(entry.code) : undefined;
+                    const fallback = (campus ? shared.get(k) : undefined) ?? published;
                     return (
                       <td key={item.id} className="is-num">
                         <input
@@ -151,7 +159,7 @@ export function FeeRateGrid({
                       </td>
                     );
                   })}
-                  <td className="is-num acc-grid-total">{rowTotal(entry.code) ? amount(rowTotal(entry.code)) : "–"}</td>
+                  <td className="is-num acc-grid-total">{rowTotal(entry.code) || websiteFor(entry.code) ? amount(rowTotal(entry.code) || websiteFor(entry.code)) : "–"}</td>
                 </tr>
               ))}
             </tbody>

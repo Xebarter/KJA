@@ -2425,6 +2425,11 @@ async function approveDraftCards(
   return null;
 }
 
+/** Starts Chromium while cards are being prepared, so the Download PDF that follows does not pay for a cold start. */
+function warmReportPdf() {
+  void import("@/lib/report-cards-print-pdf").catch(() => {});
+}
+
 export async function prepareReports(formData: FormData): Promise<Result> {
   const opened = await gate("reports");
   if (!opened.auth) return { error: opened.error };
@@ -2440,6 +2445,7 @@ export async function prepareReports(formData: FormData): Promise<Result> {
   const chosen = reportSetsFromForm(formData);
   if ("error" in chosen) return { error: chosen.error };
   const reportTitle = text(formData, "report_title", 80);
+  warmReportPdf();
   try {
     const result = await prepareClassReports(opened.auth.supabase, { termId, classCode, stream, campus, sets: chosen.sets, reportTitle });
     // Every draft gets fresh AI Class Teacher, Principal and co-curricular remarks, except ones typed or uploaded by hand.
@@ -2495,6 +2501,7 @@ export async function prepareBatchReport(formData: FormData): Promise<BatchRepor
   const chosen = reportSetsFromForm(formData);
   if ("error" in chosen) return { error: chosen.error };
   const reportTitle = text(formData, "report_title", 80);
+  warmReportPdf();
   try {
     const result = await prepareClassReports(opened.auth.supabase, { termId, classCode, stream, campus, sets: chosen.sets, reportTitle });
     const comments = await fillDraftComments(opened.auth, { termId, classCode, stream, campus }, { onlyBlank: true, skipTrail: true });

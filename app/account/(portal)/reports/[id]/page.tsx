@@ -64,15 +64,13 @@ export default async function ParentReportPage({ params }: { params: Promise<{ i
   const termYear = termMeta?.year != null ? Number(termMeta.year) : null;
   const signatureDb = serviceClient() ?? supabase;
   const [classTeacherSignatureSrc, classTeacherName, classAggregateAverage] = await Promise.all([
-    nursery
-      ? resolveClassTeacherSignatureSrc(signatureDb, {
-          termId: card.term_id,
-          classCode: card.class_code,
-          stream: card.stream || "",
-          campus: pupil.campus,
-          asDataUri: true,
-        })
-      : Promise.resolve(null),
+    resolveClassTeacherSignatureSrc(signatureDb, {
+      termId: card.term_id,
+      classCode: card.class_code,
+      stream: card.stream || "",
+      campus: pupil.campus,
+      asDataUri: true,
+    }),
     resolveClassTeacherName(signatureDb, {
       termId: card.term_id,
       classCode: card.class_code,

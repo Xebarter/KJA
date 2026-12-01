@@ -36,6 +36,7 @@ import { nurseryCommentMapForTerm } from "@/lib/nursery-class-comments";
 import {
   primaryActivityCommentMapForTerm,
   primaryClassCommentMapForTerm,
+  primaryHeadCommentMapForTerm,
   primarySubjectCommentMapForTerm,
 } from "@/lib/primary-report-comments";
 import { disciplineForNewCard, disciplineSchemaMissing, loadTermDisciplineMap } from "@/lib/term-discipline";
@@ -713,6 +714,9 @@ export async function prepareClassReports(
   const storedClassComments = await primaryClassCommentMapForTerm(supabase, input.termId, pupilIds).catch(
     () => new Map<string, string>(),
   );
+  const storedHeadComments = await primaryHeadCommentMapForTerm(supabase, input.termId, pupilIds).catch(
+    () => new Map<string, string>(),
+  );
 
   const results = roster.map((pupil) => {
     const lines = academic.map((subject) => {
@@ -967,6 +971,23 @@ export async function prepareClassReports(
       const { error: commentError } = await supabase
         .from("report_cards")
         .update({ class_teacher_comment: text, updated_at: commentNow })
+        .eq("id", id)
+        .neq("status", "published");
+      if (commentError) throw new Error(commentError.message);
+    }
+  }
+
+  if (storedHeadComments.size) {
+    const commentNow = new Date().toISOString();
+    for (const row of drafts) {
+      const text = storedHeadComments.get(row.pupil.id);
+      const id = cardId.get(row.pupil.id);
+      if (!text || !id) continue;
+      const prior = existing.get(row.pupil.id);
+      if ((prior?.head_comment || "").trim()) continue;
+      const { error: commentError } = await supabase
+        .from("report_cards")
+        .update({ head_comment: text, updated_at: commentNow })
         .eq("id", id)
         .neq("status", "published");
       if (commentError) throw new Error(commentError.message);

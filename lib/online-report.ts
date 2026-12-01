@@ -425,15 +425,13 @@ export async function loadOnlineReportBundle(supabase: SupabaseClient, id: strin
   });
 
   const [classTeacherSignatureSrc, classTeacherName] = await Promise.all([
-    nursery
-      ? resolveClassTeacherSignatureSrc(supabase, {
-          termId,
-          classCode: card.class_code,
-          stream: card.stream || "",
-          campus: pupil?.campus,
-          asDataUri: true,
-        })
-      : Promise.resolve(null),
+    resolveClassTeacherSignatureSrc(supabase, {
+      termId,
+      classCode: card.class_code,
+      stream: card.stream || "",
+      campus: pupil?.campus,
+      asDataUri: true,
+    }),
     resolveClassTeacherName(supabase, {
       termId,
       classCode: card.class_code,

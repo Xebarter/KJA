@@ -41,6 +41,10 @@ async function websiteTuition() {
       for (const line of campus.lines) for (const code of classesFor(line.label)) byClass[code] = line.amount;
       if (Object.keys(byClass).length) out[campus.name.toLowerCase()] = byClass;
     }
+    // Report cards print these when a class has no saved rate, so the grid can show them for "All campuses"
+    // whenever every campus publishes the same amounts.
+    const lists = Object.values(out);
+    if (lists.length && lists.every((list) => JSON.stringify(list) === JSON.stringify(lists[0]))) out[""] = lists[0];
     return { prefill: out, campuses: fees.campuses.map((campus) => campus.name) };
   } catch {
     return { prefill: {}, campuses: [] as string[] };
@@ -60,7 +64,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const term = terms.find((entry) => entry.id === wanted) ?? current ?? null;
   const monthStart = `${kampalaToday().slice(0, 7)}-01`;
 
-  const [items, rates, rules, given, categories, spending, invoiceTerms, registerCampuses, website] = await Promise.all([
+  const [items, rates, rules, given, categories, spending, invoiceTerms, registerCampuses, website, rateTerms] = await Promise.all([
     supabase.from("fee_items").select("id, name, kind, description, active, sort_order").order("sort_order").order("name"),
     term ? supabase.from("fee_rates").select("id, term_id, item_id, class_code, campus, amount").eq("term_id", term.id) : Promise.resolve({ data: [] }),
     supabase.from("discount_rules").select("id, name, kind, method, value, sibling_from, active").order("kind").order("name"),
@@ -70,18 +74,21 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     groupOf(supabase.from("invoices").select("term_id, id.count()").neq("status", "void"), "term_id", "count"),
     loadCampuses(supabase),
     websiteTuition(),
+    groupOf(supabase.from("fee_rates").select("term_id, id.count()"), "term_id", "count"),
   ]);
   if (items.error && missingAccountsSchema(items.error.message)) return notReady("Fee setup", { kind: "schema", message: items.error.message });
 
   const allItems = (items.data || []) as FeeItem[];
   const active = allItems.filter((item) => item.active);
-  const campuses = [...new Set([...registerCampuses, ...website.campuses])].sort((a, b) => a.localeCompare(b));
+  const rateRows = (rates.data || []) as FeeRate[];
+  // A campus with saved rates must always get a tab, even if it is no longer on the register or website.
+  const campuses = [...new Set([...registerCampuses, ...website.campuses, ...rateRows.map((rate) => rate.campus).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
   const wantedCampus = pick(params, "campus");
   const campus = campuses.find((name) => name === wantedCampus) ?? "";
   const ruleUse = Object.fromEntries(given ?? []);
   const spent = Object.fromEntries([...(spending ?? [])].filter(([id]) => id));
   const termUse = Object.fromEntries(invoiceTerms ?? []);
-  const rateRows = (rates.data || []) as FeeRate[];
+  const rateCounts = Object.fromEntries(rateTerms ?? []);
   const ratedClasses = new Set(rateRows.map((rate) => rate.class_code));
   const discountRules = (rules.data || []) as DiscountRule[];
   const expenseCategories = (categories.data || []) as ExpenseCategory[];
@@ -186,7 +193,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         {term ? (
           <FeeRateGrid
             key={`${term.id}-${campus}`}
-            terms={terms.map((entry) => ({ id: entry.id, label: entry.label }))}
+            terms={terms.map((entry) => ({ id: entry.id, label: entry.label, rates: Number(rateCounts[entry.id]) || 0 }))}
             termId={term.id}
             campus={campus}
             campuses={campuses}

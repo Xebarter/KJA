@@ -15,10 +15,13 @@ export const GROK_EXPLANATION_PREFIX = "Generated with Grok AI";
 
 const DEFAULT_GROK_URL = "https://api.x.ai/v1/chat/completions";
 const DEFAULT_GROK_MODEL = "grok-3-mini";
-const BATCH_SIZE = 4;
+const BATCH_SIZE = 6;
 const CONCURRENCY = 3;
-const REQUEST_TIMEOUT_MS = 25_000;
-/** First request, then two retries. The last retry asks for one learner at a time. */
+/** One request. Replies carry activity and summary sentences too, so allow longer than the old 25 seconds. */
+const REQUEST_TIMEOUT_MS = 45_000;
+/** Total time for one generation run, across all batches and retries. */
+const RUN_BUDGET_MS = 100_000;
+/** First request, then two retries. The last retry asks for one learner at a time (remarks only). */
 const MAX_ATTEMPTS = 3;
 
 export type GrokCommentPair = {
@@ -154,6 +157,16 @@ export function buildLearnerPromptPayload(item: GrokLearnerRequest) {
     };
   }
 
+  if (item.scope === "activities") {
+    return {
+      reportId: input.reportId,
+      firstName: input.firstName.trim(),
+      pronouns: pronounsFor(input.sex),
+      activities: grokActivityTargets(input),
+      only: "cocurricular",
+    };
+  }
+
   return {
     reportId: input.reportId,
     firstName: input.firstName.trim(),
@@ -172,7 +185,6 @@ export function buildLearnerPromptPayload(item: GrokLearnerRequest) {
     focusSubjects: profile.weakestSubjects.map((s) => s.subjectName),
     cocurricularActivities: profile.assessedActivities.map((a) => a.activityName),
     activities: grokActivityTargets(input),
-    only: item.scope === "activities" ? "cocurricular" : undefined,
     conduct,
     clubs,
     promotion,
@@ -202,10 +214,10 @@ For EACH learner in the input JSON array, produce these fields (the co-curricula
    - Do not repeat the Class Teacher's sentences or wording.
 3. "activities" (ONLY when the learner's "activities" array is not empty; otherwise return an empty array):
    - One object per entry of the learner's "activities": {"slot": <exact slot number from the input>, "comment": "<comment>"}.
-   - Each comment is exactly ONE sentence of 14 to 24 words about that single activity, using the learner's firstName.
-   - Say how the term went in that activity, guided by "percent": 80 or more is outstanding, 70 to 79 very good, 60 to 69 good, 50 to 59 fair, 40 to 49 needs closer support, below 40 needs patient help. When "percent" is null, describe participation only and do not rate it. Never write the percent number itself.
-   - Name at most two items from "acquiredSkills" as skills the learner showed or developed. Never invent skills.
-   - End with one forward-looking recommendation for next term. When "missingSkills" is not empty, make it about practising one of them.
+   - Each comment is exactly ONE simple, professional sentence of 12 to 22 words about that single activity, using the learner's firstName.
+   - Base the tone on "percent" without writing the number: 80 or more is outstanding, 70 to 79 very good, 60 to 69 good, 50 to 59 fair, 40 to 49 needs closer support, below 40 needs patient help. When "percent" is null, describe participation only and do not rate the work.
+   - When "acquiredSkills" is not empty, name one or two of those skills as what the learner showed. Never invent a skill and never name a skill that is not in the list.
+   - Close the same sentence with a next step. When "missingSkills" is not empty, that next step is practising one of those skills. When it is empty, keep the next step general for that activity.
    - Vary the opening and wording between the activities of the same learner.
 4. "cocurricular" (ONLY when the learner's "activities" array is not empty; otherwise return an empty string):
    - 1 to 2 sentences, about 18 to 35 words, summing up the learner's overall co-curricular term across the activities and naming one or two of them.
@@ -228,7 +240,7 @@ Return STRICT JSON matching this exact shape and nothing else:
 
 export function sanitizeGrokComment(
   raw: unknown,
-  limits: { minWords: number; maxWords: number; maxChars: number },
+  limits: { minWords: number; maxWords: number; maxChars: number; trimOverflow?: boolean },
 ): string | null {
   if (typeof raw !== "string") return null;
   let text = raw
@@ -249,9 +261,14 @@ export function sanitizeGrokComment(
     kept.push(sentence);
   }
   const fitted = kept.join(" ").trim();
-  if (!fitted || countWords(fitted) < limits.minWords) return null;
-  if (countWords(fitted) > limits.maxWords || fitted.length > limits.maxChars) return null;
-  return fitted;
+  if (fitted && countWords(fitted) >= limits.minWords && countWords(fitted) <= limits.maxWords && fitted.length <= limits.maxChars) {
+    return fitted;
+  }
+  if (!limits.trimOverflow) return null;
+  const words = text.replace(/[.!?]+$/g, "").split(/\s+/).filter(Boolean).slice(0, limits.maxWords);
+  if (words.length < limits.minWords) return null;
+  const trimmed = `${words.join(" ")}.`;
+  return trimmed.length <= limits.maxChars ? trimmed : null;
 }
 
 export function parseGrokBatchResponse(content: string): Map<string, GrokCommentPair> {
@@ -295,15 +312,21 @@ export function parseGrokBatchResponse(content: string): Map<string, GrokComment
       maxChars: 360,
     });
     const activities: Record<number, string> = {};
-    if (Array.isArray(record.activities)) {
-      for (const entry of record.activities) {
-        if (!entry || typeof entry !== "object") continue;
-        const item = entry as Record<string, unknown>;
-        const slot = Number(item.slot);
-        if (!Number.isInteger(slot) || slot < 1) continue;
-        const comment = sanitizeGrokComment(item.comment, { minWords: 6, maxWords: 36, maxChars: 280 });
-        if (comment) activities[slot] = comment;
-      }
+    const activityRows = Array.isArray(record.activities)
+      ? record.activities
+      : record.activities && typeof record.activities === "object"
+        ? Object.entries(record.activities as Record<string, unknown>).map(([slot, comment]) => ({
+            slot,
+            comment: typeof comment === "string" ? comment : (comment as { comment?: unknown; text?: unknown } | null)?.comment ?? (comment as { text?: unknown } | null)?.text,
+          }))
+        : [];
+    for (const entry of activityRows) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const slot = Number(item.slot);
+      if (!Number.isInteger(slot) || slot < 1) continue;
+      const comment = sanitizeGrokComment(item.comment ?? item.text, { minWords: 8, maxWords: 28, maxChars: 220, trimOverflow: true });
+      if (comment) activities[slot] = comment;
     }
     const hasActivities = Object.keys(activities).length > 0;
     if (classTeacher || principal || cocurricular || hasActivities) {
@@ -351,37 +374,68 @@ function waitingLearners(items: GrokLearnerRequest[], comments: Map<string, Grok
   return items.filter((item) => !pairComplete(comments.get(item.input.reportId), item));
 }
 
+/** Class Teacher / Principal still missing. These learners get the strict one-at-a-time last retry. */
+function remarksMissing(item: GrokLearnerRequest, comments: Map<string, GrokCommentPair>) {
+  if (item.scope === "activities") return false;
+  const pair = comments.get(item.input.reportId);
+  return !(pair?.classTeacher && pair?.principal);
+}
+
+/** grok-3-mini "thinks" before it answers. Low effort cuts the wait a lot for short report comments. */
+function supportsReasoningEffort(model: string) {
+  return /mini/i.test(model);
+}
+let reasoningEffortRejected = false;
+
 async function callGrokBatch(
   items: GrokLearnerRequest[],
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
+  deadline = Number.POSITIVE_INFINITY,
 ): Promise<GrokCall> {
+  const empty: GrokCall = { reached: false, comments: new Map() };
+  const remaining = deadline - Date.now();
+  // Out of time for this run: do not start another request.
+  if (remaining < 3_000) return empty;
   const payloads = items.map(buildLearnerPromptPayload);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  const empty: GrokCall = { reached: false, comments: new Map() };
+  const timer = setTimeout(() => controller.abort(), Math.min(REQUEST_TIMEOUT_MS, remaining));
 
   try {
-    const response = await fetchImpl(grokEndpoint(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: grokModel(),
-        temperature: 0.65,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          {
-            role: "user",
-            content: JSON.stringify({ learners: payloads }),
-          },
-        ],
-      }),
-      signal: controller.signal,
-    });
+    const model = grokModel();
+    const send = (withEffort: boolean) =>
+      fetchImpl(grokEndpoint(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.65,
+          response_format: { type: "json_object" },
+          ...(withEffort ? { reasoning_effort: "low" } : {}),
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            {
+              role: "user",
+              content: JSON.stringify({ learners: payloads }),
+            },
+          ],
+        }),
+        signal: controller.signal,
+      });
+
+    const useEffort = supportsReasoningEffort(model) && !reasoningEffortRejected;
+    let response = await send(useEffort);
+    if (useEffort && response.status === 400) {
+      const detail = await response.clone().text().catch(() => "");
+      if (/reasoning/i.test(detail)) {
+        // This model or account does not take reasoning_effort: remember it and ask again without.
+        reasoningEffortRejected = true;
+        response = await send(false);
+      }
+    }
 
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
@@ -410,6 +464,7 @@ async function runBatches(
   apiKey: string,
   fetchImpl: typeof fetch,
   batchSize: number,
+  deadline: number,
 ): Promise<GrokCall> {
   const comments = new Map<string, GrokCommentPair>();
   const batches: GrokLearnerRequest[][] = [];
@@ -424,7 +479,7 @@ async function runBatches(
       while (cursor < batches.length) {
         const batch = batches[cursor++];
         if (!batch) break;
-        const call = await callGrokBatch(batch, apiKey, fetchImpl);
+        const call = await callGrokBatch(batch, apiKey, fetchImpl, deadline);
         if (call.reached) reached = true;
         absorbComments(comments, call.comments);
       }
@@ -436,7 +491,7 @@ async function runBatches(
 /** Generate natural Class Teacher and Principal comments via xAI/Grok in small batches. */
 export async function generateGrokCommentsBatch(
   items: GrokLearnerRequest[],
-  options: { fetchImpl?: typeof fetch; apiKey?: string | null } = {},
+  options: { fetchImpl?: typeof fetch; apiKey?: string | null; budgetMs?: number } = {},
 ): Promise<GrokBatchResult> {
   const comments = new Map<string, GrokCommentPair>();
   const key = options.apiKey !== undefined ? options.apiKey : grokApiKey();
@@ -445,13 +500,37 @@ export async function generateGrokCommentsBatch(
 
   let reached = false;
   const fetchImpl = options.fetchImpl ?? fetch;
+  // One run never waits longer than this, however slow or unreachable the API is.
+  const deadline = Date.now() + (options.budgetMs ?? RUN_BUDGET_MS);
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    if (Date.now() >= deadline) break;
     const waiting = waitingLearners(items, comments);
     if (!waiting.length) break;
-    const batchSize = attempt === MAX_ATTEMPTS - 1 ? 1 : BATCH_SIZE;
-    const outcome = await runBatches(waiting, key, fetchImpl, batchSize);
-    if (outcome.reached) reached = true;
-    absorbComments(comments, outcome.comments);
+    const lastPass = attempt === MAX_ATTEMPTS - 1;
+    // Only learners missing their remarks go one at a time on the last pass. A learner who is only
+    // missing an activity or summary sentence is asked again in normal batches, so a class never
+    // turns into dozens of single requests.
+    const remarks = waiting.filter((item) => remarksMissing(item, comments));
+    // Once the class and principal remarks are in, ask only for the activity
+    // sentences so the reply is about each score and skill list.
+    const rest = waiting
+      .filter((item) => !remarksMissing(item, comments))
+      .map((item) => {
+        const pair = comments.get(item.input.reportId);
+        const remarksDone = item.scope === "activities" || Boolean(pair?.classTeacher && pair?.principal);
+        return remarksDone ? { ...item, scope: "activities" as const } : item;
+      });
+    // Run the two groups one after the other so the API never sees more than CONCURRENCY requests at once.
+    if (remarks.length) {
+      const outcome = await runBatches(remarks, key, fetchImpl, lastPass ? 1 : BATCH_SIZE, deadline);
+      if (outcome.reached) reached = true;
+      absorbComments(comments, outcome.comments);
+    }
+    if (rest.length) {
+      const outcome = await runBatches(rest, key, fetchImpl, BATCH_SIZE, deadline);
+      if (outcome.reached) reached = true;
+      absorbComments(comments, outcome.comments);
+    }
   }
 
   return { comments, offline: !reached };

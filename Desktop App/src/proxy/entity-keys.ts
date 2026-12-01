@@ -5,7 +5,12 @@ export function compositeRowId(parts: (string | null | undefined)[]) {
 
 /** Tables whose PostgREST PK is composite — local cache uses a synthetic `id`, upstream body must not. */
 export function isSyntheticIdTable(table: string) {
-  return table === "club_attendance";
+  return (
+    table === "club_attendance" ||
+    table === "report_lines" ||
+    table === "report_line_parts" ||
+    table === "report_card_activities"
+  );
 }
 
 /** Local entity id for a REST row (real `id` or known composite key). */
@@ -22,6 +27,15 @@ export function localEntityId(table: string, row: Record<string, unknown>): stri
   }
   if (table === "report_skill_lines" && row.report_card_id != null && row.skill_id != null) {
     return compositeRowId([String(row.report_card_id), String(row.skill_id)]);
+  }
+  if (table === "report_lines" && row.report_card_id != null && row.subject_id != null) {
+    return compositeRowId([String(row.report_card_id), String(row.subject_id)]);
+  }
+  if (table === "report_line_parts" && row.report_card_id != null && row.subject_id != null && row.set_key != null) {
+    return compositeRowId([String(row.report_card_id), String(row.subject_id), String(row.set_key)]);
+  }
+  if (table === "report_card_activities" && row.report_card_id != null && row.slot != null) {
+    return compositeRowId([String(row.report_card_id), String(row.slot)]);
   }
   if (table === "domain_division_links" && row.domain_id != null && row.division_id != null) {
     return compositeRowId([String(row.domain_id), String(row.division_id)]);

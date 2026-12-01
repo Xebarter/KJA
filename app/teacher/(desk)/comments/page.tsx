@@ -26,6 +26,7 @@ import {
   saveTeacherNurseryComment,
   saveTeacherPrimaryActivityComment,
   saveTeacherPrimaryClassComment,
+  saveTeacherPrimaryHeadComment,
   saveTeacherPrimarySubjectComment,
 } from "@/app/teacher/(desk)/comments/comments-actions";
 
@@ -84,17 +85,24 @@ export default async function TeacherCommentsPage({ searchParams }: { searchPara
     ]);
     const primaryCodeList = [...primaryCodes];
 
-    const [cardsQuery, classStoreQuery, subjectStoreQuery, activityStoreQuery, subjectsQuery] = await Promise.all([
+    const [cardsQuery, classStoreQuery, headStoreQuery, subjectStoreQuery, activityStoreQuery, subjectsQuery] = await Promise.all([
       term && primaryCodeList.length
         ? supabase
             .from("report_cards")
-            .select("id, student_id, status, class_code, stream, campus, class_teacher_comment")
+            .select("id, student_id, status, class_code, stream, campus, class_teacher_comment, head_comment")
             .eq("term_id", term.id)
             .in("class_code", primaryCodeList)
         : Promise.resolve({ data: [], error: null }),
       term && primaryCodeList.length
         ? supabase
             .from("primary_class_comments")
+            .select("student_id, comment, class_code, stream, campus")
+            .eq("term_id", term.id)
+            .in("class_code", primaryCodeList)
+        : Promise.resolve({ data: [], error: null }),
+      term && primaryCodeList.length
+        ? supabase
+            .from("primary_head_comments")
             .select("student_id, comment, class_code, stream, campus")
             .eq("term_id", term.id)
             .in("class_code", primaryCodeList)
@@ -116,7 +124,7 @@ export default async function TeacherCommentsPage({ searchParams }: { searchPara
       supabase.from("subjects").select("*").eq("active", true).order("sort_order"),
     ]);
 
-    for (const query of [cardsQuery, classStoreQuery, subjectStoreQuery, activityStoreQuery, subjectsQuery]) {
+    for (const query of [cardsQuery, classStoreQuery, headStoreQuery, subjectStoreQuery, activityStoreQuery, subjectsQuery]) {
       if (query.error) {
         return <AcademicsGate title="Primary Comments" state={{ notice: "schema", message: query.error.message }} />;
       }
@@ -145,6 +153,7 @@ export default async function TeacherCommentsPage({ searchParams }: { searchPara
         stream: string | null;
         campus: string | null;
         class_teacher_comment: string | null;
+        head_comment: string | null;
       }[])
         .filter((card) => {
           if (!card.class_code || !primaryCodes.has(card.class_code)) return false;
@@ -155,6 +164,15 @@ export default async function TeacherCommentsPage({ searchParams }: { searchPara
     );
     const classStoreByStudent = new Map(
       ((classStoreQuery.data || []) as {
+        student_id: string;
+        comment: string | null;
+        class_code: string | null;
+        stream: string | null;
+        campus: string | null;
+      }[]).map((row) => [row.student_id, row]),
+    );
+    const headStoreByStudent = new Map(
+      ((headStoreQuery.data || []) as {
         student_id: string;
         comment: string | null;
         class_code: string | null;
@@ -192,6 +210,43 @@ export default async function TeacherCommentsPage({ searchParams }: { searchPara
       classCards.push({
         student_id: studentId,
         comment: resolvePrimaryComment(store.comment, card?.class_teacher_comment),
+        class_code: store.class_code,
+        stream: store.stream || "",
+        campus: store.campus,
+        report_card_id: card?.id ?? null,
+        status: card?.status ?? "",
+      });
+    }
+
+    const headCards: PrimaryClassCommentCard[] = [];
+    const seenHead = new Set<string>();
+    for (const group of primaryGroups) {
+      for (const pupil of group.pupils) {
+        if (seenHead.has(pupil.id)) continue;
+        seenHead.add(pupil.id);
+        const store = headStoreByStudent.get(pupil.id);
+        const card = cardByStudent.get(pupil.id);
+        headCards.push({
+          student_id: pupil.id,
+          comment: resolvePrimaryComment(store?.comment, card?.head_comment),
+          class_code: pupil.class_code || store?.class_code || group.code,
+          stream: pupil.stream ?? store?.stream ?? group.stream,
+          campus: pupil.campus || store?.campus || null,
+          report_card_id: card?.id ?? null,
+          status: card?.status ?? "",
+        });
+      }
+    }
+    for (const [studentId, store] of headStoreByStudent) {
+      if (seenHead.has(studentId)) continue;
+      if (!store.class_code || !primaryCodes.has(store.class_code)) continue;
+      const campus = String(store.campus || "").trim() || "Kitante";
+      if (!posts.has(`${campus}|${store.class_code}|${streamOf(store.stream)}`)) continue;
+      const card = cardByStudent.get(studentId);
+      seenHead.add(studentId);
+      headCards.push({
+        student_id: studentId,
+        comment: resolvePrimaryComment(store.comment, card?.head_comment),
         class_code: store.class_code,
         stream: store.stream || "",
         campus: store.campus,
@@ -325,10 +380,10 @@ export default async function TeacherCommentsPage({ searchParams }: { searchPara
           description={
             term ? (
               <>
-                Class teacher, subject, and other-subject remarks · <strong>{term.label}</strong>
+                Class teacher, subject, other-subject, and head-teacher remarks · <strong>{term.label}</strong>
               </>
             ) : (
-              "Class teacher, subject, and other-subject remarks — saved before report cards are prepared."
+              "Class teacher, subject, other-subject, and head-teacher remarks — saved before report cards are prepared."
             )
           }
         />
@@ -346,6 +401,7 @@ export default async function TeacherCommentsPage({ searchParams }: { searchPara
           termId={term?.id ?? null}
           groups={primaryGroups}
           classCards={classCards}
+          headCards={headCards}
           subjectCards={subjectCards}
           activityCards={activityCards}
           subjectMarks={subjectMarks}
@@ -354,6 +410,7 @@ export default async function TeacherCommentsPage({ searchParams }: { searchPara
           closeHref={both ? `${COMMENTS_BASE}?view=primary-comments` : COMMENTS_BASE}
           viewParam={both ? "primary-comments" : null}
           saveClassComment={saveTeacherPrimaryClassComment}
+          saveHeadComment={saveTeacherPrimaryHeadComment}
           saveSubjectComment={saveTeacherPrimarySubjectComment}
           saveActivityComment={saveTeacherPrimaryActivityComment}
         />
