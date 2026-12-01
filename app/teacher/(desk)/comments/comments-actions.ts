@@ -1,21 +1,15 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { classSection, streamOf } from "@/lib/academics";
 import {
   mirrorNurseryCommentsOntoCards,
   upsertNurseryClassComments,
 } from "@/lib/nursery-class-comments";
 import { isUuid } from "@/lib/students";
-import { leadsClass, TEACHER_BASE } from "@/lib/teacher";
+import { leadsClass } from "@/lib/teacher";
 import { requireTeacher } from "@/lib/teacher-access";
 
 type Result = { error?: string; ok?: string };
-
-function refreshTeacherComments() {
-  revalidatePath(`${TEACHER_BASE}/comments`);
-  revalidatePath(`${TEACHER_BASE}/reports`);
-}
 
 export async function saveTeacherNurseryComment(formData: FormData): Promise<Result> {
   const teacher = await requireTeacher();
@@ -70,7 +64,6 @@ export async function saveTeacherNurseryComment(formData: FormData): Promise<Res
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  refreshTeacherComments();
   return { ok: "Comment saved." };
 }
 
@@ -128,7 +121,6 @@ export async function saveTeacherPrimaryClassComment(formData: FormData): Promis
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  refreshTeacherComments();
   return { ok: "Comment saved." };
 }
 
@@ -186,7 +178,6 @@ export async function saveTeacherPrimaryHeadComment(formData: FormData): Promise
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  refreshTeacherComments();
   return { ok: "Comment saved." };
 }
 
@@ -248,7 +239,6 @@ export async function saveTeacherPrimarySubjectComment(formData: FormData): Prom
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  refreshTeacherComments();
   return { ok: "Comment saved." };
 }
 
@@ -323,6 +313,5 @@ export async function saveTeacherPrimaryActivityComment(formData: FormData): Pro
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  refreshTeacherComments();
   return { ok: "Comment saved." };
 }

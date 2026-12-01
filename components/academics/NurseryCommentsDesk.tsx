@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   importNurseryComments as defaultImportNurseryComments,
@@ -143,7 +143,10 @@ export function NurseryCommentsDesk({
   const [preview, setPreview] = useState<NurseryCommentsPreview | null>(null);
   const [askSubmit, setAskSubmit] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [pending, startTransition] = useTransition();
+  const [savedMap, setSavedMap] = useState<Record<string, string>>({});
+  const savedMapRef = useRef<Record<string, string>>({});
+  const savedAnyRef = useRef(false);
+  const prevCardsRef = useRef(cards);
 
   const byPupil = useMemo(() => new Map(cards.map((card) => [card.student_id, card])), [cards]);
 
@@ -201,6 +204,7 @@ export function NurseryCommentsDesk({
 
   function close() {
     router.push(closeHref);
+    if (savedAnyRef.current) router.refresh();
   }
 
   const selectedGroup = selected
@@ -216,11 +220,16 @@ export function NurseryCommentsDesk({
   }, [byPupil, selectedGroup]);
 
   useEffect(() => {
+    if (prevCardsRef.current !== cards) {
+      prevCardsRef.current = cards;
+      savedMapRef.current = {};
+      setSavedMap({});
+    }
     if (!selectedGroup) return;
     const nextDrafts: Record<string, string> = {};
     const nextSaved: Record<string, string> = {};
     for (const { pupil, card } of rows) {
-      const text = card?.comment || "";
+      const text = pupil.id in savedMapRef.current ? savedMapRef.current[pupil.id] : (card?.comment || "");
       nextDrafts[pupil.id] = text;
       nextSaved[pupil.id] = text;
     }
@@ -228,7 +237,7 @@ export function NurseryCommentsDesk({
     setSaved(nextSaved);
     setRowState({});
     setRowError({});
-  }, [selectedGroup?.code, selectedGroup?.stream, cards]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedGroup?.code, selectedGroup?.stream, selectedGroup?.campus, cards]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -255,14 +264,14 @@ export function NurseryCommentsDesk({
     for (const group of groups) {
       let blank = 0;
       for (const pupil of group.pupils) {
-        const card = byPupil.get(pupil.id);
-        if ((card?.comment || "").trim()) continue;
+        const raw = pupil.id in savedMap ? savedMap[pupil.id] : (byPupil.get(pupil.id)?.comment || "");
+        if (raw.trim()) continue;
         blank += 1;
       }
       map[`${group.campus}|${group.code}|${group.stream}`] = blank;
     }
     return map;
-  }, [byPupil, groups]);
+  }, [byPupil, groups, savedMap]);
 
   const dirtyCount = useMemo(
     () =>
@@ -279,8 +288,9 @@ export function NurseryCommentsDesk({
     const pupil = selectedGroup?.pupils.find((entry) => entry.id === studentId);
     if (!termId || !selected || !pupil) return;
     if (card?.status === "published") return;
-    const value = drafts[studentId] ?? "";
-    if ((saved[studentId] ?? "") === value) return;
+    const rawValue = drafts[studentId] ?? "";
+    const value = rawValue.trim();
+    if ((saved[studentId] ?? "").trim() === value) return;
     setRowState((prev) => ({ ...prev, [studentId]: "saving" }));
     setRowError((prev) => ({ ...prev, [studentId]: "" }));
     const data = new FormData();
@@ -296,9 +306,12 @@ export function NurseryCommentsDesk({
       setRowError((prev) => ({ ...prev, [studentId]: outcome.error || "Comment could not be saved." }));
       return;
     }
+    savedAnyRef.current = true;
+    savedMapRef.current = { ...savedMapRef.current, [studentId]: value };
+    setSavedMap((prev) => ({ ...prev, [studentId]: value }));
     setSaved((prev) => ({ ...prev, [studentId]: value }));
+    setDrafts((prev) => (prev[studentId] === rawValue ? { ...prev, [studentId]: value } : prev));
     setRowState((prev) => ({ ...prev, [studentId]: "saved" }));
-    startTransition(() => router.refresh());
   }
 
   async function saveDirty() {
@@ -520,8 +533,8 @@ export function NurseryCommentsDesk({
   return (
     <>
       <ProcessStatus
-        active={Boolean(busy) || pending}
-        label={busy ? busyLabel : "Refreshing"}
+        active={Boolean(busy)}
+        label={busyLabel}
         portalRoot={portalHost}
       />
       <dialog

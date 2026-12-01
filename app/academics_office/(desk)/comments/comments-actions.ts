@@ -121,7 +121,6 @@ export async function saveNurseryComment(formData: FormData): Promise<Result> {
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  await refreshAcademics("/academics_office/comments");
   return { ok: "Comment saved." };
 }
 
@@ -609,7 +608,6 @@ export async function savePrimaryClassComment(formData: FormData): Promise<Resul
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  await refreshAcademics("/academics_office/comments");
   return { ok: "Comment saved." };
 }
 
@@ -665,7 +663,6 @@ export async function savePrimaryHeadComment(formData: FormData): Promise<Result
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  await refreshAcademics("/academics_office/comments");
   return { ok: "Comment saved." };
 }
 
@@ -726,7 +723,6 @@ export async function savePrimarySubjectComment(formData: FormData): Promise<Res
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  await refreshAcademics("/academics_office/comments");
   return { ok: "Comment saved." };
 }
 
@@ -800,6 +796,5 @@ export async function savePrimaryActivityComment(formData: FormData): Promise<Re
     return { error: error instanceof Error ? error.message : "Comment could not be saved." };
   }
 
-  await refreshAcademics("/academics_office/comments");
   return { ok: "Comment saved." };
 }

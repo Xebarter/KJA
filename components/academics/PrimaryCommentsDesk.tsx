@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   importPrimaryCommentsWorkbook as defaultImportPrimaryComments,
@@ -247,7 +247,13 @@ export function PrimaryCommentsDesk({
   const [preview, setPreview] = useState<PrimaryCommentsPreview | null>(null);
   const [askSubmit, setAskSubmit] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [pending, startTransition] = useTransition();
+  const [savedClassMap, setSavedClassMap] = useState<Record<string, string>>({});
+  const savedClassRef = useRef<Record<string, string>>({});
+  const savedHeadRef = useRef<Record<string, string>>({});
+  const savedSubjectRef = useRef<Record<string, string>>({});
+  const savedActivityRef = useRef<Record<string, string>>({});
+  const savedAnyRef = useRef(false);
+  const prevCardsRef = useRef({ classCards, headCards, subjectCards, activityCards });
 
   const classByPupil = useMemo(() => new Map(classCards.map((card) => [card.student_id, card])), [classCards]);
   const headByPupil = useMemo(() => new Map(headCards.map((card) => [card.student_id, card])), [headCards]);
@@ -318,6 +324,7 @@ export function PrimaryCommentsDesk({
 
   function close() {
     router.push(closeHref);
+    if (savedAnyRef.current) router.refresh();
   }
 
   const selectedGroup = selected
@@ -347,6 +354,19 @@ export function PrimaryCommentsDesk({
   }, [classByPupil, selectedGroup]);
 
   useEffect(() => {
+    const cardsChanged =
+      prevCardsRef.current.classCards !== classCards ||
+      prevCardsRef.current.headCards !== headCards ||
+      prevCardsRef.current.subjectCards !== subjectCards ||
+      prevCardsRef.current.activityCards !== activityCards;
+    if (cardsChanged) {
+      prevCardsRef.current = { classCards, headCards, subjectCards, activityCards };
+      savedClassRef.current = {};
+      savedHeadRef.current = {};
+      savedSubjectRef.current = {};
+      savedActivityRef.current = {};
+      setSavedClassMap({});
+    }
     if (!selectedGroup) return;
     const nextClassDrafts: Record<string, string> = {};
     const nextClassSaved: Record<string, string> = {};
@@ -357,22 +377,22 @@ export function PrimaryCommentsDesk({
     const nextActivityDrafts: Record<string, string> = {};
     const nextActivitySaved: Record<string, string> = {};
     for (const { pupil, card } of rows) {
-      const classText = card?.comment || "";
+      const classText = pupil.id in savedClassRef.current ? savedClassRef.current[pupil.id] : (card?.comment || "");
       nextClassDrafts[pupil.id] = classText;
       nextClassSaved[pupil.id] = classText;
-      const headText = headByPupil.get(pupil.id)?.comment || "";
+      const headText = pupil.id in savedHeadRef.current ? savedHeadRef.current[pupil.id] : (headByPupil.get(pupil.id)?.comment || "");
       nextHeadDrafts[pupil.id] = headText;
       nextHeadSaved[pupil.id] = headText;
       for (const subject of academicSubjects) {
         const key = `${pupil.id}|${subject.id}`;
-        const text = subjectByKey.get(key)?.comment || "";
+        const text = key in savedSubjectRef.current ? savedSubjectRef.current[key] : (subjectByKey.get(key)?.comment || "");
         nextSubjectDrafts[key] = text;
         nextSubjectSaved[key] = text;
       }
       for (const [index] of cocurricularSubjects.entries()) {
         const activitySlot = index + 1;
         const key = `${pupil.id}|${activitySlot}`;
-        const text = activityByKey.get(key)?.comment || "";
+        const text = key in savedActivityRef.current ? savedActivityRef.current[key] : (activityByKey.get(key)?.comment || "");
         nextActivityDrafts[key] = text;
         nextActivitySaved[key] = text;
       }
@@ -387,7 +407,7 @@ export function PrimaryCommentsDesk({
     setActivitySaved(nextActivitySaved);
     setRowState({});
     setRowError({});
-  }, [selectedGroup?.code, selectedGroup?.stream, classCards, headCards, subjectCards, activityCards, academicSubjects, cocurricularSubjects]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedGroup?.code, selectedGroup?.stream, selectedGroup?.campus, classCards, headCards, subjectCards, activityCards, academicSubjects, cocurricularSubjects]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function pupilHasGap(pupilId: string) {
     if (mode === "class") {
@@ -424,13 +444,13 @@ export function PrimaryCommentsDesk({
     for (const group of groups) {
       let blank = 0;
       for (const pupil of group.pupils) {
-        const text = (classByPupil.get(pupil.id)?.comment || "").trim();
-        if (!text) blank += 1;
+        const raw = pupil.id in savedClassMap ? savedClassMap[pupil.id] : (classByPupil.get(pupil.id)?.comment || "");
+        if (!raw.trim()) blank += 1;
       }
       map[`${group.campus}|${group.code}|${group.stream}`] = blank;
     }
     return map;
-  }, [groups, classByPupil]);
+  }, [groups, classByPupil, savedClassMap]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -468,7 +488,8 @@ export function PrimaryCommentsDesk({
   async function saveClassField(pupil: RollPupil, card: PrimaryClassCommentCard | null) {
     if (!termId || !selectedGroup || card?.status === "published") return;
     const key = pupil.id;
-    const text = (classDrafts[key] || "").trim();
+    const rawValue = classDrafts[key] || "";
+    const text = rawValue.trim();
     if (text === (classSaved[key] || "").trim()) return;
     setRowState((prev) => ({ ...prev, [key]: "saving" }));
     setRowError((prev) => ({ ...prev, [key]: "" }));
@@ -485,16 +506,19 @@ export function PrimaryCommentsDesk({
       setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
       return;
     }
+    savedAnyRef.current = true;
+    savedClassRef.current = { ...savedClassRef.current, [key]: text };
+    setSavedClassMap((prev) => ({ ...prev, [key]: text }));
     setClassSaved((prev) => ({ ...prev, [key]: text }));
-    setClassDrafts((prev) => ({ ...prev, [key]: text }));
+    setClassDrafts((prev) => (prev[key] === rawValue ? { ...prev, [key]: text } : prev));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
-    startTransition(() => router.refresh());
   }
 
   async function saveHeadField(pupil: RollPupil, card: PrimaryClassCommentCard | null) {
     if (!termId || !selectedGroup || card?.status === "published") return;
     const key = pupil.id;
-    const text = (headDrafts[key] || "").trim();
+    const rawValue = headDrafts[key] || "";
+    const text = rawValue.trim();
     if (text === (headSaved[key] || "").trim()) return;
     setRowState((prev) => ({ ...prev, [key]: "saving" }));
     setRowError((prev) => ({ ...prev, [key]: "" }));
@@ -511,10 +535,11 @@ export function PrimaryCommentsDesk({
       setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
       return;
     }
+    savedAnyRef.current = true;
+    savedHeadRef.current = { ...savedHeadRef.current, [key]: text };
     setHeadSaved((prev) => ({ ...prev, [key]: text }));
-    setHeadDrafts((prev) => ({ ...prev, [key]: text }));
+    setHeadDrafts((prev) => (prev[key] === rawValue ? { ...prev, [key]: text } : prev));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
-    startTransition(() => router.refresh());
   }
 
   async function saveSubjectField(
@@ -524,7 +549,8 @@ export function PrimaryCommentsDesk({
   ) {
     if (!termId || !selectedGroup || !subject.id || card?.status === "published") return;
     const key = `${pupil.id}|${subject.id}`;
-    const text = (subjectDrafts[key] || "").trim();
+    const rawValue = subjectDrafts[key] || "";
+    const text = rawValue.trim();
     if (text === (subjectSaved[key] || "").trim()) return;
     setRowState((prev) => ({ ...prev, [key]: "saving" }));
     setRowError((prev) => ({ ...prev, [key]: "" }));
@@ -542,10 +568,11 @@ export function PrimaryCommentsDesk({
       setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
       return;
     }
+    savedAnyRef.current = true;
+    savedSubjectRef.current = { ...savedSubjectRef.current, [key]: text };
     setSubjectSaved((prev) => ({ ...prev, [key]: text }));
-    setSubjectDrafts((prev) => ({ ...prev, [key]: text }));
+    setSubjectDrafts((prev) => (prev[key] === rawValue ? { ...prev, [key]: text } : prev));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
-    startTransition(() => router.refresh());
   }
 
   async function saveActivityField(
@@ -555,7 +582,8 @@ export function PrimaryCommentsDesk({
   ) {
     if (!termId || !selectedGroup || card?.status === "published") return;
     const key = `${pupil.id}|${activitySlot}`;
-    const text = (activityDrafts[key] || "").trim();
+    const rawValue = activityDrafts[key] || "";
+    const text = rawValue.trim();
     if (text === (activitySaved[key] || "").trim()) return;
     const coco = cocurricularSubjects[activitySlot - 1] || null;
     setRowState((prev) => ({ ...prev, [key]: "saving" }));
@@ -576,10 +604,11 @@ export function PrimaryCommentsDesk({
       setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
       return;
     }
+    savedAnyRef.current = true;
+    savedActivityRef.current = { ...savedActivityRef.current, [key]: text };
     setActivitySaved((prev) => ({ ...prev, [key]: text }));
-    setActivityDrafts((prev) => ({ ...prev, [key]: text }));
+    setActivityDrafts((prev) => (prev[key] === rawValue ? { ...prev, [key]: text } : prev));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
-    startTransition(() => router.refresh());
   }
 
   async function saveDirty() {
@@ -833,7 +862,7 @@ export function PrimaryCommentsDesk({
                 value={value}
                 rows={2}
                 maxLength={2000}
-                disabled={disabled || pending || Boolean(busy)}
+                disabled={disabled || Boolean(busy)}
                 placeholder="Subject remark…"
                 aria-label={`${label} comment${markText ? ` · mark ${markText}` : ""}`}
                 onChange={(event) => {
@@ -851,7 +880,7 @@ export function PrimaryCommentsDesk({
             value={value}
             rows={2}
             maxLength={2000}
-            disabled={disabled || pending || Boolean(busy)}
+            disabled={disabled || Boolean(busy)}
             placeholder={
               kind === "class"
                 ? "Class teacher remark…"
@@ -904,8 +933,8 @@ export function PrimaryCommentsDesk({
   return (
     <>
       <ProcessStatus
-        active={Boolean(busy) || pending}
-        label={busy ? busyLabel : "Refreshing"}
+        active={Boolean(busy)}
+        label={busyLabel}
         portalRoot={portalHost}
       />
       <dialog
