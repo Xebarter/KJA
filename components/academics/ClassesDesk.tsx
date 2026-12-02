@@ -196,7 +196,7 @@ export function ClassesDesk({
           <div className="acl-sizes" aria-label="Class sizes">
             {rows.map((row) => (
               <Link
-                key={`${row.code}-${row.stream}`}
+                key={`${row.campus}-${row.code}-${row.stream}`}
                 href={row.href}
                 className={`acl-size${row.teacher ? "" : " is-open"}`}
                 style={{ "--h": `${Math.max(8, (row.pupils / largest) * 100)}%` } as CSSProperties}
@@ -286,7 +286,7 @@ export function ClassesDesk({
               </div>
               <ul className="acl-list">
                 {group.rows.map((row) => (
-                  <li key={`${row.code}-${row.stream}`}>
+                  <li key={`${row.campus}-${row.code}-${row.stream}`}>
                     <Link href={row.href} className={`acl-row${row.teacher ? "" : " is-open"}`}>
                       <span className="acl-code">{row.code}</span>
                       <span className="acl-who">
