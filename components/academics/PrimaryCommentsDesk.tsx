@@ -28,6 +28,7 @@ import {
 } from "@/lib/academics";
 import type { RollPupil } from "@/lib/academics-roll";
 import { printPdfBlob } from "@/lib/client-print-pdf";
+import { academicRecordTeacherComment, subjectTeacherComment } from "@/lib/comment-engine/subject-teacher-comments";
 
 type SaveResult = { error?: string; ok?: string };
 type SaveAction = (formData: FormData) => Promise<SaveResult>;
@@ -175,6 +176,15 @@ function formatSubjectScore(score: number | null) {
   if (score === null || Number.isNaN(score)) return null;
   const rounded = Math.round(score * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+/** Same remark the Academic record prints. A total owns the phrase; no total keeps the saved sentence. */
+function subjectRemark(score: number | null | undefined, stored: string | null | undefined) {
+  return academicRecordTeacherComment(score, stored, false);
+}
+
+function remarkFromMark(score: number | null | undefined) {
+  return subjectTeacherComment(score) != null;
 }
 
 export function PrimaryCommentsDesk({
@@ -385,7 +395,13 @@ export function PrimaryCommentsDesk({
       nextHeadSaved[pupil.id] = headText;
       for (const subject of academicSubjects) {
         const key = `${pupil.id}|${subject.id}`;
-        const text = key in savedSubjectRef.current ? savedSubjectRef.current[key] : (subjectByKey.get(key)?.comment || "");
+        const stored = subjectByKey.get(key)?.comment || "";
+        const score = markByKey.get(key)?.score;
+        const text = remarkFromMark(score)
+          ? subjectRemark(score, stored)
+          : key in savedSubjectRef.current
+            ? savedSubjectRef.current[key]
+            : stored;
         nextSubjectDrafts[key] = text;
         nextSubjectSaved[key] = text;
       }
@@ -407,7 +423,7 @@ export function PrimaryCommentsDesk({
     setActivitySaved(nextActivitySaved);
     setRowState({});
     setRowError({});
-  }, [selectedGroup?.code, selectedGroup?.stream, selectedGroup?.campus, classCards, headCards, subjectCards, activityCards, academicSubjects, cocurricularSubjects]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedGroup?.code, selectedGroup?.stream, selectedGroup?.campus, classCards, headCards, subjectCards, subjectMarks, activityCards, academicSubjects, cocurricularSubjects]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function pupilHasGap(pupilId: string) {
     if (mode === "class") {
@@ -549,6 +565,7 @@ export function PrimaryCommentsDesk({
   ) {
     if (!termId || !selectedGroup || !subject.id || card?.status === "published") return;
     const key = `${pupil.id}|${subject.id}`;
+    if (remarkFromMark(markByKey.get(key)?.score)) return;
     const rawValue = subjectDrafts[key] || "";
     const text = rawValue.trim();
     if (text === (subjectSaved[key] || "").trim()) return;
@@ -1216,14 +1233,15 @@ export function PrimaryCommentsDesk({
                                     <div className="pcm-band-grid">
                                       {academicSubjects.map((subject) => {
                                         const key = `${pupil.id}|${subject.id}`;
+                                        const mark = markByKey.get(key) || null;
                                         return renderField({
                                           kind: "subject",
                                           label: subject.name,
                                           fieldKey: key,
                                           value: subjectDrafts[key] ?? "",
                                           saved: subjectSaved[key] ?? "",
-                                          editable,
-                                          mark: markByKey.get(key) || null,
+                                          editable: editable && !remarkFromMark(mark?.score),
+                                          mark,
                                           onChange: (next) => setSubjectDrafts((prev) => ({ ...prev, [key]: next })),
                                           onBlur: () => void saveSubjectField(pupil, card, subject),
                                         });
@@ -1238,14 +1256,15 @@ export function PrimaryCommentsDesk({
                               academicSubjects.length ? (
                                 academicSubjects.map((subject) => {
                                   const key = `${pupil.id}|${subject.id}`;
+                                  const mark = markByKey.get(key) || null;
                                   return renderField({
                                     kind: "subject",
                                     label: subject.name,
                                     fieldKey: key,
                                     value: subjectDrafts[key] ?? "",
                                     saved: subjectSaved[key] ?? "",
-                                    editable,
-                                    mark: markByKey.get(key) || null,
+                                    editable: editable && !remarkFromMark(mark?.score),
+                                    mark,
                                     onChange: (next) => setSubjectDrafts((prev) => ({ ...prev, [key]: next })),
                                     onBlur: () => void saveSubjectField(pupil, card, subject),
                                   });

@@ -25,6 +25,7 @@ import {
   loadPrimarySubjectComments,
   resolvePrimaryComment,
 } from "@/lib/primary-report-comments";
+import { academicRecordTeacherComment } from "@/lib/comment-engine/subject-teacher-comments";
 import { isUuid } from "@/lib/students";
 import { leadsClass } from "@/lib/teacher";
 import { requireTeacher } from "@/lib/teacher-access";
@@ -309,25 +310,28 @@ export async function GET(request: Request) {
       });
       const storeByStudent = new Map(storeRows.map((row) => [row.student_id, row.comment]));
 
-      const liveByStudent = new Map<string, string | null>();
+      const liveByStudent = new Map<string, { comment: string | null; score: number | null }>();
       const cardIds = [...cardByStudent.values()].map((card) => card.id);
       const cardIdToStudent = new Map([...cardByStudent.entries()].map(([studentId, card]) => [card.id, studentId]));
       for (let index = 0; index < cardIds.length; index += 80) {
         const slice = cardIds.slice(index, index + 80);
         const result = await teacher.supabase
           .from("report_lines")
-          .select("report_card_id, teacher_comment")
+          .select("report_card_id, teacher_comment, score")
           .eq("subject_id", subjectId)
           .in("report_card_id", slice);
         if (result.error) return new Response(result.error.message, { status: 500 });
-        for (const line of (result.data || []) as { report_card_id: string; teacher_comment: string | null }[]) {
+        for (const line of (result.data || []) as { report_card_id: string; teacher_comment: string | null; score: number | null }[]) {
           const studentId = cardIdToStudent.get(line.report_card_id);
           if (!studentId) continue;
-          liveByStudent.set(studentId, line.teacher_comment);
+          const score = line.score == null || Number.isNaN(Number(line.score)) ? null : Number(line.score);
+          liveByStudent.set(studentId, { comment: line.teacher_comment, score });
         }
       }
       for (const id of studentIds) {
-        const text = resolvePrimaryComment(storeByStudent.get(id), liveByStudent.get(id));
+        const live = liveByStudent.get(id);
+        const stored = resolvePrimaryComment(storeByStudent.get(id), live?.comment);
+        const text = academicRecordTeacherComment(live?.score, stored, false);
         if (text) commentByStudent.set(id, text);
       }
     } else {

@@ -3,6 +3,7 @@ import { buildPerformanceProfile } from "./analyse";
 import { classifyPercentage, DEFAULT_SETTINGS } from "./bands";
 import { defaultCommentConfig } from "./defaults";
 import { generateCommentsForReport } from "./generate";
+import { hasStaleIncompleteRemark } from "./persist";
 import { SUBJECT_TEACHER_SCALE, academicRecordTeacherComment, subjectTeacherComment } from "./subject-teacher-comments";
 import { buildSamplePreview } from "./preview";
 import { learnerFirstName } from "./names";
@@ -90,6 +91,48 @@ describe("bands", () => {
   });
 });
 
+describe("stale incomplete remarks", () => {
+  const staleClassRemark =
+    "Academic results for Amina are incomplete this term. Comments will be completed once all subject results are recorded. Regular practice and support will help Amina improve.";
+  const staleHeadRemark = "Evidence remains incomplete so further careful review of this report is required.";
+
+  it("flags a class remark written while results were incomplete, once every result is in", () => {
+    const input = sampleInput();
+    const base = generateCommentsForReport(input, defaultCommentConfig());
+    expect(base.profile.academicComplete).toBe(true);
+    expect(hasStaleIncompleteRemark({ class_teacher_comment: staleClassRemark, head_comment: null }, base, defaultCommentConfig(), input)).toBe(true);
+  });
+
+  it("keeps an incomplete class remark while subject results are still missing", () => {
+    const input = sampleInput({
+      subjects: [{ subjectId: "math", subjectName: "Mathematics", score: null, maxScore: 100, percent: null, status: "missing", sortOrder: 1 }],
+    });
+    const base = generateCommentsForReport(input, defaultCommentConfig());
+    expect(base.profile.academicComplete).toBe(false);
+    expect(hasStaleIncompleteRemark({ class_teacher_comment: staleClassRemark, head_comment: null }, base, defaultCommentConfig(), input)).toBe(false);
+  });
+
+  it("flags a headteacher remark that says evidence is incomplete once the report is complete", () => {
+    const input = sampleInput();
+    const base = generateCommentsForReport(input, defaultCommentConfig());
+    expect(base.profile.overallComplete).toBe(true);
+    expect(hasStaleIncompleteRemark({ class_teacher_comment: null, head_comment: staleHeadRemark }, base, defaultCommentConfig(), input)).toBe(true);
+  });
+
+  it("leaves remarks that do not use incomplete wording alone", () => {
+    const input = sampleInput();
+    const base = generateCommentsForReport(input, defaultCommentConfig());
+    expect(
+      hasStaleIncompleteRemark(
+        { class_teacher_comment: "Amina has produced strong academic results this term.", head_comment: "Keep it up." },
+        base,
+        defaultCommentConfig(),
+        input,
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("analysis", () => {
   it("names strengths only above threshold and weaknesses only at support", () => {
     const profile = buildPerformanceProfile(sampleInput(), DEFAULT_SETTINGS);
@@ -98,6 +141,36 @@ describe("analysis", () => {
     expect(profile.cocurricularComplete).toBe(true);
     expect(profile.academicBand).toBeTruthy();
   });
+  it("does not call the class remark incomplete when one subject has no mark yet", () => {
+    const input = sampleInput({
+      subjects: [
+        { subjectId: "math", subjectName: "Mathematics", score: 85, maxScore: 100, percent: 85, status: "assessed", sortOrder: 1 },
+        { subjectId: "eng", subjectName: "English", score: 78, maxScore: 100, percent: 78, status: "assessed", sortOrder: 2 },
+        { subjectId: "music", subjectName: "Music", score: null, maxScore: 100, percent: null, status: "missing", sortOrder: 3 },
+      ],
+    });
+    const profile = buildPerformanceProfile(input, DEFAULT_SETTINGS);
+    expect(profile.academicComplete).toBe(true);
+    expect(profile.overallComplete).toBe(false);
+    expect(profile.missingSubjectCount).toBe(1);
+    expect(profile.warnings).toContain("1 subject without a mark.");
+
+    const result = generateCommentsForReport(input, defaultCommentConfig());
+    const classRemark = result.units.find((unit) => unit.commentType === "class_teacher");
+    expect(classRemark?.text).toBeTruthy();
+    expect(classRemark?.text).not.toMatch(/incomplete|will be completed/i);
+  });
+
+  it("still calls the class remark incomplete when no subject has a mark", () => {
+    const input = sampleInput({
+      subjects: [
+        { subjectId: "math", subjectName: "Mathematics", score: null, maxScore: 100, percent: null, status: "missing", sortOrder: 1 },
+      ],
+    });
+    const profile = buildPerformanceProfile(input, DEFAULT_SETTINGS);
+    expect(profile.academicComplete).toBe(false);
+  });
+
   it("does not invent co-curricular weakness when empty", () => {
     const profile = buildPerformanceProfile(
       sampleInput({ activities: [1, 2, 3, 4].map((slot) => ({ slot, activityName: null, level: null })) }),

@@ -48,9 +48,13 @@ export function buildPerformanceProfile(input: ReportInput, settings: CommentSet
   const overallPercent = mean(assessedSubjects.map((row) => row.percent));
   const academicBand = classifyPercentage(overallPercent, settings.academic_bands);
 
-  // Completeness: at least one assessed subject and no pending/missing among listed lines
+  // A blank mark on one subject must not make the whole class remark read as unfinished.
+  // The remark describes the subjects that have marks; blanks are counted and flagged for the office.
   const listedMissing = input.subjects.filter((s) => s.status === "missing" || s.status === "pending").length;
-  const academicCompleteSoft = assessedSubjects.length > 0 && listedMissing === 0;
+  if (listedMissing) {
+    warnings.push(`${listedMissing} subject${listedMissing === 1 ? "" : "s"} without a mark.`);
+  }
+  const academicCompleteSoft = assessedSubjects.length > 0;
 
   const subjectsByBand: Record<string, SubjectProfileRow[]> = {};
   for (const row of assessedSubjects) {
@@ -154,7 +158,8 @@ export function buildPerformanceProfile(input: ReportInput, settings: CommentSet
   const hasSkillGaps = missingSkills.length > 0 && taughtCount > 0;
 
   const cocurricularComplete = assessedActivities.length > 0;
-  const overallComplete = academicCompleteSoft && cocurricularComplete;
+  // Overall stays strict: the headteacher's "evidence incomplete" wording still needs every mark.
+  const overallComplete = academicCompleteSoft && listedMissing === 0 && cocurricularComplete;
 
   const ranks = assessedSubjects.map((row) => bandRank(row.band, settings));
   const spread = ranks.length ? Math.max(...ranks) - Math.min(...ranks) : 0;

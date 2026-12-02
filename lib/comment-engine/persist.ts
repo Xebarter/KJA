@@ -20,9 +20,11 @@ import { generateGrokCommentsBatch, isGrokUnit, resolveReportRemarks, type GrokC
 import { learnerFirstName } from "./names";
 import { promotionForLearner, type ClassSequenceRow } from "./promotion";
 import { skillsFromJson } from "./skills";
+import { buildPlaceholders, renderTemplate } from "./templates";
 import type {
   ActivityInput,
   ActivityLevel,
+  CommentConfig,
   GenerationResult,
   LearnerPromotion,
   NurserySkillLineInput,
@@ -694,19 +696,6 @@ export async function generateClassReportComments(
       skipped += 1;
       continue;
     }
-    const blankCardSkip = Boolean(
-      !rewriteAi
-      && options.onlyBlank
-      && (
-        !cardRemarksBlank(card, nurseryClass)
-        || (hasPrimarySubjectStore && Boolean(card.head_comment?.trim()))
-      ),
-    );
-    if (blankCardSkip && !hasBlankActivity) {
-      skipped += 1;
-      continue;
-    }
-    const onlyMissingActivities = blankCardSkip && hasBlankActivity;
     const skillLines: NurserySkillLineInput[] = nurseryClass
       ? (skillMap.get(reportId) || []).map((row) => ({
           skill_id: row.skill_id,
@@ -738,6 +727,23 @@ export async function generateClassReportComments(
     const base = generateCommentsForReport(reportInput, config);
     const templateClass = base.units.find((unit) => unit.commentType === "class_teacher")?.text ?? null;
     const templateHead = base.units.find((unit) => unit.commentType === "headteacher")?.text ?? null;
+    // Fill-blank runs leave a card alone once its remarks are written, except when a remark still says the results
+    // are incomplete although they now are. Those cards are processed so the out-of-date remark is replaced.
+    const staleRemarks = !rewriteAi && Boolean(options.onlyBlank) && hasStaleIncompleteRemark(card, base, config, reportInput);
+    const blankCardSkip = Boolean(
+      !rewriteAi
+      && options.onlyBlank
+      && !staleRemarks
+      && (
+        !cardRemarksBlank(card, nurseryClass)
+        || (hasPrimarySubjectStore && Boolean(card.head_comment?.trim()))
+      ),
+    );
+    if (blankCardSkip && !hasBlankActivity) {
+      skipped += 1;
+      continue;
+    }
+    const onlyMissingActivities = blankCardSkip && hasBlankActivity;
     const ai = aiByCard.get(reportId);
     const ownsClass = rewriteAi ? engineOwnsRemark(card.class_teacher_comment, ai?.ai_class_comment, templateClass) : true;
     const ownsHead = rewriteAi ? engineOwnsRemark(card.head_comment, ai?.ai_head_comment, templateHead) : true;
@@ -1117,6 +1123,34 @@ export function cardRemarksBlank(
 ) {
   if (nursery) return !card.class_teacher_comment?.trim() && !card.head_comment?.trim();
   return !card.class_teacher_comment?.trim() && !card.head_comment?.trim() && !card.cocurricular_comment?.trim();
+}
+
+/**
+ * True when the Class Teacher or Principal remark still holds an "results are incomplete" sentence from an earlier run
+ * although the learner's results are now complete. The sentences are matched against the active templates, rendered
+ * for this learner, so the check follows whatever wording the comment bank currently holds.
+ */
+export function hasStaleIncompleteRemark(
+  card: { class_teacher_comment?: string | null; head_comment?: string | null },
+  base: Pick<GenerationResult, "profile">,
+  config: CommentConfig,
+  input: Pick<ReportInput, "firstName" | "sex">,
+) {
+  const placeholders = buildPlaceholders({ firstName: input.firstName, sex: input.sex, profile: base.profile });
+  const incompleteSentences = (commentType: CommentConfig["templates"][number]["comment_type"], group: string) =>
+    config.templates
+      .filter((template) => template.comment_type === commentType && template.template_group === group && template.status === "active")
+      .map((template) => renderTemplate(template.template_text, placeholders).text.trim())
+      .filter(Boolean);
+  const holds = (text: string | null | undefined, sentences: string[]) => {
+    const value = text?.trim() || "";
+    return Boolean(value) && sentences.some((sentence) => value.includes(sentence));
+  };
+  const classStale = base.profile.academicComplete
+    && holds(card.class_teacher_comment, incompleteSentences("class_teacher", "incomplete"));
+  const headStale = base.profile.overallComplete
+    && holds(card.head_comment, incompleteSentences("headteacher", "incomplete_data"));
+  return classStale || headStale;
 }
 
 function groupBy<T>(rows: T[], key: (row: T) => string) {
