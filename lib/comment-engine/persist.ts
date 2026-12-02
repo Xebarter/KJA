@@ -680,22 +680,13 @@ export async function generateClassReportComments(
     const cardActivities = activitiesByCard.get(reportId) || [];
     const hasBlankActivity = !nurseryClass
       && cardActivities.some((row) => Boolean(String(row.activity_name || "").trim()) && !String(("comment" in row ? row.comment : null) || "").trim());
-    const storeText = storeComments.get(String(card.student_id)) || "";
+    const storedClassText = storeComments.get(String(card.student_id)) || "";
     const headStoreText = headStoreComments.get(String(card.student_id)) || "";
     const hasPrimarySubjectStore = primaryClass
       && [...primarySubjectStore.keys()].some((key) => key.startsWith(`${card.student_id}|`));
     // Rewrite and fill-blank modes keep existing subject/co-curricular remarks; only the class and principal remarks are written.
     const keepDetail = (rewriteAi || Boolean(options.onlyBlank))
       && (Boolean(card.cocurricular_comment?.trim()) || cardLines.some((line) => Boolean(line.teacher_comment?.trim())));
-    if (!rewriteAi && options.onlyBlank && (nurseryClass || primaryClass) && storeText && !card.class_teacher_comment?.trim() && card.head_comment?.trim() && !hasBlankActivity) {
-      cardWrites.push({
-        id: reportId,
-        class_teacher_comment: storeText,
-        updated_at: now,
-      });
-      skipped += 1;
-      continue;
-    }
     const skillLines: NurserySkillLineInput[] = nurseryClass
       ? (skillMap.get(reportId) || []).map((row) => ({
           skill_id: row.skill_id,
@@ -727,9 +718,25 @@ export async function generateClassReportComments(
     const base = generateCommentsForReport(reportInput, config);
     const templateClass = base.units.find((unit) => unit.commentType === "class_teacher")?.text ?? null;
     const templateHead = base.units.find((unit) => unit.commentType === "headteacher")?.text ?? null;
+    // A stored class remark that still says the results are incomplete (backfilled from report cards by
+    // supabase/0093, or saved from an earlier run) is not a teacher's remark once the results are complete.
+    // Ignore it so the engine writes the current remark instead of copying the old one back onto the card.
+    const storeClassStale = Boolean(storedClassText)
+      && hasStaleIncompleteRemark({ class_teacher_comment: storedClassText, head_comment: null }, base, config, reportInput);
+    const storeText = storeClassStale ? "" : storedClassText;
+    if (!rewriteAi && options.onlyBlank && (nurseryClass || primaryClass) && storeText && !card.class_teacher_comment?.trim() && card.head_comment?.trim() && !hasBlankActivity) {
+      cardWrites.push({
+        id: reportId,
+        class_teacher_comment: storeText,
+        updated_at: now,
+      });
+      skipped += 1;
+      continue;
+    }
     // Fill-blank runs leave a card alone once its remarks are written, except when a remark still says the results
     // are incomplete although they now are. Those cards are processed so the out-of-date remark is replaced.
-    const staleRemarks = !rewriteAi && Boolean(options.onlyBlank) && hasStaleIncompleteRemark(card, base, config, reportInput);
+    const staleRemarks = !rewriteAi && Boolean(options.onlyBlank)
+      && (storeClassStale || hasStaleIncompleteRemark(card, base, config, reportInput));
     const blankCardSkip = Boolean(
       !rewriteAi
       && options.onlyBlank
