@@ -649,6 +649,59 @@
   pointer-events: none;
 }
 
+/* Office unlock tools on the assessment list */
+button.tch-msh-combine-open {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.tch-msh-combine-open:disabled {
+  background: #c5d4cb;
+  color: #f7faf8;
+  cursor: default;
+}
+button.tch-msh-combine-open.is-outline {
+  border: 1px solid var(--msh-mint);
+  background: #fff;
+  color: var(--msh-mint);
+}
+button.tch-msh-combine-open.is-outline:hover:not(:disabled) {
+  background: #f3faf6;
+}
+button.tch-msh-combine-open.is-outline:disabled {
+  border-color: #c5d4cb;
+  background: #fff;
+  color: #9fb3a7;
+}
+.tch-msh-unlock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.tch-msh-unlock-note {
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+.tch-msh-unlock-note.is-ok {
+  background: #e7f3ea;
+  color: #127238;
+}
+.tch-msh-unlock-note.is-bad {
+  background: #fdecee;
+  color: #9a3040;
+}
+.tch-msh-card.is-select.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.tch-msh-combine-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
 @media (max-width: 720px) {
   .tch-msh-strip {
     grid-template-columns: 1fr;

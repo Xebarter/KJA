@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { unlockSittings } from "@/app/academics_office/(desk)/actions";
+import { askConfirm } from "@/components/AppConfirm";
 import { combinedMarksheetHref, type CombinedSitting } from "@/lib/marksheet";
 
 export type MarksheetSittingChoice = {
@@ -26,15 +29,35 @@ export function MarksheetSittingCombine({
   stream,
   campus,
   basePath,
+  office = false,
+  termId,
 }: {
   sittings: MarksheetSittingChoice[];
   classCode: string;
   stream: string;
   campus: string;
   basePath: string;
+  /** Office users can unlock locked assessments from this list. */
+  office?: boolean;
+  termId?: string;
 }) {
-  const [combining, setCombining] = useState(false);
+  const router = useRouter();
+  const [mode, setMode] = useState<"combine" | "unlock" | null>(null);
+  const combining = mode === "combine";
+  const unlocking = mode === "unlock";
+  const selecting = combining || unlocking;
   const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+
+  const lockedOf = (sitting: MarksheetSittingChoice) => Math.max(0, sitting.subjects - sitting.open);
+  const canUnlock = office && Boolean(termId) && sittings.some((sitting) => lockedOf(sitting) > 0);
+  const lockedSittings = sittings.filter((sitting) => lockedOf(sitting) > 0);
+  const lockedSubjects = sittings.reduce((sum, sitting) => sum + lockedOf(sitting), 0);
+  const selectedLocked = selected.reduce((sum, key) => {
+    const sitting = sittings.find((entry) => entry.key === key);
+    return sum + (sitting ? lockedOf(sitting) : 0);
+  }, 0);
 
   const byKey = useMemo(() => new Map(sittings.map((sitting) => [sitting.key, sitting])), [sittings]);
   const canCombine = sittings.length >= 2;
@@ -64,8 +87,47 @@ export function MarksheetSittingCombine({
   }
 
   function leaveCombine() {
-    setCombining(false);
+    setMode(null);
     setSelected([]);
+  }
+
+  function startMode(next: "combine" | "unlock") {
+    setSelected([]);
+    setMessage(null);
+    setMode(next);
+  }
+
+  async function runUnlock(all: boolean) {
+    if (!termId || busy) return;
+    const keys = all ? [] : selected;
+    const count = all ? lockedSubjects : selectedLocked;
+    const sittingCount = all ? lockedSittings.length : selected.length;
+    if (!all && !keys.length) return;
+    const ok = await askConfirm(
+      all
+        ? `Unlock all ${count} locked ${count === 1 ? "subject" : "subjects"} across ${sittingCount} ${sittingCount === 1 ? "assessment" : "assessments"}? Marks can be edited again.`
+        : `Unlock ${count} locked ${count === 1 ? "subject" : "subjects"} in ${sittingCount} ${sittingCount === 1 ? "assessment" : "assessments"}? Marks can be edited again.`,
+    );
+    if (!ok) return;
+    const data = new FormData();
+    data.set("term_id", termId);
+    data.set("class_code", classCode);
+    data.set("stream", stream);
+    if (campus && campus !== "—") data.set("campus", campus);
+    if (all) data.set("all", "1");
+    else for (const key of keys) data.append("sitting", key);
+    setBusy(true);
+    setMessage(null);
+    const outcome = await unlockSittings(data).catch(() => ({ error: "Something went wrong. Try again." }) as { error?: string; ok?: string });
+    setBusy(false);
+    if (outcome.error) {
+      setMessage({ tone: "bad", text: outcome.error });
+      return;
+    }
+    setMessage({ tone: "ok", text: outcome.ok || "Unlocked." });
+    setMode(null);
+    setSelected([]);
+    router.refresh();
   }
 
   return (
@@ -76,39 +138,64 @@ export function MarksheetSittingCombine({
           <p>
             {combining
               ? "Select two or more sittings to open on one worksheet."
-              : "Pick one sitting to open the full class marksheet."}
+              : unlocking
+                ? "Tick the assessments to unlock. Only assessments with locked subjects can be ticked."
+                : "Pick one sitting to open the full class marksheet."}
           </p>
         </div>
-        {canCombine ? (
+        {canCombine || canUnlock ? (
           <div className="tch-msh-combine-tools">
-            {combining ? (
-              <button type="button" className="tch-msh-combine-btn" onClick={leaveCombine}>
+            {selecting ? (
+              <button type="button" className="tch-msh-combine-btn" onClick={leaveCombine} disabled={busy}>
                 Cancel
               </button>
             ) : (
-              <button type="button" className="tch-msh-combine-btn is-accent" onClick={() => setCombining(true)}>
-                <i className="fa-solid fa-layer-group" aria-hidden="true" />
-                Combine assessments
-              </button>
+              <>
+                {canUnlock ? (
+                  <>
+                    <button type="button" className="tch-msh-combine-btn" onClick={() => startMode("unlock")}>
+                      <i className="fa-solid fa-lock-open" aria-hidden="true" />
+                      Unlock assessments
+                    </button>
+                    <button type="button" className="tch-msh-combine-btn" disabled={busy} onClick={() => void runUnlock(true)}>
+                      Unlock all
+                    </button>
+                  </>
+                ) : null}
+                {canCombine ? (
+                  <button type="button" className="tch-msh-combine-btn is-accent" onClick={() => startMode("combine")}>
+                    <i className="fa-solid fa-layer-group" aria-hidden="true" />
+                    Combine assessments
+                  </button>
+                ) : null}
+              </>
             )}
           </div>
         ) : null}
       </div>
 
-      <ul className={`tch-msh-grid${combining ? " is-combining" : ""}`}>
+      {message ? (
+        <p className={`tch-msh-unlock-note is-${message.tone}`} role={message.tone === "bad" ? "alert" : "status"}>
+          {message.text}
+        </p>
+      ) : null}
+
+      <ul className={`tch-msh-grid${selecting ? " is-combining" : ""}`}>
         {sittings.map((sitting, index) => {
-          const locked = Math.max(0, sitting.subjects - sitting.open);
+          const locked = lockedOf(sitting);
           const ready = sitting.open > 0;
           const checked = selected.includes(sitting.key);
 
-          if (combining) {
+          if (selecting) {
+            const nothingToUnlock = unlocking && locked === 0;
             return (
               <li key={sitting.key}>
                 <button
                   type="button"
-                  className={`tch-msh-card is-select${checked ? " is-selected" : ""}`}
+                  className={`tch-msh-card is-select${checked ? " is-selected" : ""}${nothingToUnlock ? " is-disabled" : ""}`}
                   data-tone={String(index % 8)}
                   aria-pressed={checked}
+                  disabled={nothingToUnlock}
                   onClick={() => toggle(sitting.key)}
                 >
                   <div className="tch-msh-card-top">
@@ -144,7 +231,9 @@ export function MarksheetSittingCombine({
                     ) : null}
                   </ul>
                   <div className="tch-msh-card-foot">
-                    <span className="tch-msh-go">{checked ? "Selected" : "Tap to select"}</span>
+                    <span className="tch-msh-go">
+                      {nothingToUnlock ? "Nothing locked" : checked ? "Selected" : "Tap to select"}
+                    </span>
                   </div>
                 </button>
               </li>
@@ -216,6 +305,30 @@ export function MarksheetSittingCombine({
               Open combined marksheet
             </span>
           )}
+        </div>
+      ) : null}
+
+      {unlocking ? (
+        <div className="tch-msh-combine-bar" role="status">
+          <p>
+            {selectedCount === 0
+              ? `Choose the assessments to unlock (${lockedSittings.length} with locked subjects).`
+              : `${selectedCount} ${selectedCount === 1 ? "assessment" : "assessments"} selected · ${selectedLocked} locked ${selectedLocked === 1 ? "subject" : "subjects"}.`}
+          </p>
+          <div className="tch-msh-unlock-actions">
+            <button
+              type="button"
+              className="tch-msh-combine-open"
+              disabled={busy || selectedCount === 0}
+              onClick={() => void runUnlock(false)}
+            >
+              <i className="fa-solid fa-lock-open" aria-hidden="true" />
+              Unlock selected ({selectedCount})
+            </button>
+            <button type="button" className="tch-msh-combine-open is-outline" disabled={busy} onClick={() => void runUnlock(true)}>
+              Unlock all ({lockedSubjects})
+            </button>
+          </div>
         </div>
       ) : null}
     </>

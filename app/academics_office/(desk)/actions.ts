@@ -2052,6 +2052,57 @@ export async function reopenAssessment(formData: FormData): Promise<Result> {
   return { ok: "Markbook unlocked. Approved report cards stay as they are until you return them to draft and prepare again." };
 }
 
+/** Unlock every locked subject on one or more assessments (sittings) for a class. Office only. */
+export async function unlockSittings(formData: FormData): Promise<Result> {
+  const opened = await gate("assessments");
+  if (!opened.auth) return { error: opened.error };
+  const blocked = officeOnly(opened.auth);
+  if (blocked) return blocked;
+  const termId = text(formData, "term_id", 40);
+  const classCode = text(formData, "class_code", 10);
+  const stream = streamOf(text(formData, "stream", 20));
+  const campusErr = campusFormError(formData);
+  if (campusErr) return campusErr;
+  // The picker lists every campus when none is chosen, so only narrow by campus when one is given.
+  const campus = formCampus(formData);
+  if (!isUuid(termId) || !isClassCode(classCode)) return { error: "This class could not be found." };
+  const all = text(formData, "all", 1) === "1";
+  // Each key is "name<US>kind<US>heldOn" exactly as listed on the class picker.
+  const keys = new Set(formData.getAll("sitting").map((value) => String(value)).filter(Boolean));
+  if (!all && !keys.size) return { error: "Choose at least one assessment to unlock." };
+
+  let query = opened.auth.supabase
+    .from("assessments")
+    .select("id, status, name, kind, held_on, subjects(kind)")
+    .eq("term_id", termId)
+    .eq("class_code", classCode)
+    .eq("stream", stream);
+  if (campus) query = query.eq("campus", campus);
+  const { data, error } = await query;
+  if (error) return { error: "The assessments could not be unlocked." };
+  type Row = { id: string; status: string | null; name: string; kind: string; held_on: string | null; subjects: unknown };
+  const rows = ((data || []) as Row[]).filter((row) => {
+    const subject = Array.isArray(row.subjects) ? row.subjects[0] : row.subjects;
+    if ((subject as { kind?: string } | null)?.kind === "cocurricular") return false;
+    return all || keys.has(`${row.name}\u001f${row.kind}\u001f${row.held_on || ""}`);
+  });
+  if (!rows.length) return { error: "Those assessments are no longer on this class." };
+  const held = rows.filter((row) => markbookClosed(row.status));
+  if (!held.length) return { error: "Nothing there is locked." };
+  const { error: updateError } = await opened.auth.supabase.from("assessments").update({ status: "open" }).in("id", held.map((row) => row.id));
+  if (updateError) return { error: "The assessments could not be unlocked." };
+  const sittings = new Set(held.map((row) => `${row.name}\u001f${row.kind}\u001f${row.held_on || ""}`)).size;
+  const where = classLabel(classCode, stream, campus ?? undefined);
+  await logAcademics(opened.auth.supabase, opened.auth.user.id, {
+    kind: "marks",
+    body: `Unlocked ${held.length} subject${held.length === 1 ? "" : "s"} across ${sittings} assessment${sittings === 1 ? "" : "s"} for ${where}.`,
+  });
+  refreshAcademics(`${ACADEMICS_BASE}/assessments`);
+  return {
+    ok: `Unlocked ${held.length.toLocaleString("en-GB")} subject${held.length === 1 ? "" : "s"} across ${sittings.toLocaleString("en-GB")} assessment${sittings === 1 ? "" : "s"}. Marks can be edited again. Approved report cards stay as they are until you return them to draft and prepare again.`,
+  };
+}
+
 function named(value: unknown) {
   const row = Array.isArray(value) ? value[0] : value;
   if (row && typeof row === "object" && "name" in row && typeof row.name === "string" && row.name.trim()) return row.name.trim();
@@ -2263,8 +2314,24 @@ export async function setMarksheetLocks(formData: FormData): Promise<Result> {
   }
   if (!combined && heldOn && !/^\d{4}-\d{2}-\d{2}$/.test(heldOn)) return { error: "This marksheet could not be found." };
   if ((action !== "approve" && action !== "unlock") || !target) return { error: "Choose a subject on this marksheet." };
-  if (target !== "all" && !subjectTarget && !isUuid(target)) return { error: "Choose a subject on this marksheet." };
-  if (subjectTarget && (!combine || !isUuid(subjectTarget))) return { error: "Choose a subject on this marksheet." };
+  const selecting = action === "unlock" && target === "selected";
+  const pickedPapers = new Set<string>();
+  const pickedSubjects = new Set<string>();
+  if (selecting) {
+    for (const raw of formData.getAll("pick")) {
+      const value = String(raw || "").trim();
+      if (value.startsWith("subject:")) {
+        const id = value.slice("subject:".length);
+        if (combine && isUuid(id)) pickedSubjects.add(id);
+      } else if (isUuid(value)) {
+        pickedPapers.add(value);
+      }
+    }
+    if (!pickedPapers.size && !pickedSubjects.size) return { error: "Tick at least one subject to unlock." };
+  } else {
+    if (target !== "all" && !subjectTarget && !isUuid(target)) return { error: "Choose a subject on this marksheet." };
+    if (subjectTarget && (!combine || !isUuid(subjectTarget))) return { error: "Choose a subject on this marksheet." };
+  }
 
   let papers: { id: string; status: string; subjectId: string; stream: string; subject: string }[] = [];
   if (combined) {
@@ -2306,7 +2373,8 @@ export async function setMarksheetLocks(formData: FormData): Promise<Result> {
       subject: named(paper.subjects),
     }));
   }
-  if (subjectTarget) papers = papers.filter((paper) => paper.subjectId === subjectTarget);
+  if (selecting) papers = papers.filter((paper) => pickedPapers.has(paper.id) || pickedSubjects.has(paper.subjectId));
+  else if (subjectTarget) papers = papers.filter((paper) => paper.subjectId === subjectTarget);
   else if (target !== "all") papers = papers.filter((paper) => paper.id === target);
   if (!papers.length) return { error: "That subject is no longer on this marksheet." };
   const where = `${combined ? "the combined marksheet" : name} for ${combine ? `${classLabel(classCode, undefined, campus)} (all streams)` : classLabel(classCode, stream, campus)}`;
@@ -2314,7 +2382,7 @@ export async function setMarksheetLocks(formData: FormData): Promise<Result> {
 
   if (action === "unlock") {
     const held = papers.filter((paper) => markbookClosed(paper.status));
-    if (!held.length) return { error: target === "all" ? "Nothing on this marksheet is locked." : `${papers[0] ? paperLabel(papers[0]) : "That subject"} is already open.` };
+    if (!held.length) return { error: selecting ? "Nothing selected is locked." : target === "all" ? "Nothing on this marksheet is locked." : `${papers[0] ? paperLabel(papers[0]) : "That subject"} is already open.` };
     const { error: updateError } = await opened.auth.supabase.from("assessments").update({ status: "open" }).in("id", held.map((paper) => paper.id));
     if (updateError) return { error: "The marksheet could not be unlocked." };
     await logAcademics(opened.auth.supabase, opened.auth.user.id, {

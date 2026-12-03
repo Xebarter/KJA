@@ -685,6 +685,8 @@ export default async function MarksheetPage({
         stream={stream}
         basePath={PATH}
         sittings={sittings}
+        office={office}
+        termId={term.id}
         classesHref={classesHref}
         cocurricularHref={cocurricularHref}
         cocurricularCount={cocurricularSubjectIds.size}

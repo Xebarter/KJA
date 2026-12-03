@@ -229,6 +229,17 @@ export function MarksheetDesk({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [autoAdvance, setAutoAdvance] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+
+  function togglePick(id: string) {
+    setPicked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
+
+  function leavePicking() {
+    setPicking(false);
+    setPicked([]);
+  }
   const saveButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -487,6 +498,12 @@ export function MarksheetDesk({
   const places = visibleStats.reduce((sum, subject) => sum + subject.entered + subject.blank, 0);
   const readyCount = visibleStats.reduce((sum, subject) => sum + subject.ready, 0);
   const heldCount = visibleStats.reduce((sum, subject) => sum + subject.held, 0);
+
+  // After an unlock the page refreshes with fewer held subjects; drop the selection.
+  useEffect(() => {
+    setPicked([]);
+    if (!heldCount) setPicking(false);
+  }, [heldCount]);
   const scored = modeled.flatMap((row) => {
     const value = marksheetDisplayAverage(row, sort);
     return value === null ? [] : [value];
@@ -960,7 +977,19 @@ export function MarksheetDesk({
                         <em className={`msh-state is-${subject.status}`}>{stateLabel(subject.status, stats?.blank || 0)}</em>
                         <small>{stats?.average === null || stats?.average === undefined ? "-" : percentText(stats.average)}</small>
                       </span>
-                      {canApprove || canUnlock ? (
+                      {picking && office && (stats?.held || 0) > 0 ? (
+                        <label className="msh-pick">
+                          <input
+                            type="checkbox"
+                            name="pick"
+                            value={lockId}
+                            checked={picked.includes(lockId)}
+                            onChange={() => togglePick(lockId)}
+                          />
+                          <span>Unlock</span>
+                        </label>
+                      ) : null}
+                      {!picking && (canApprove || canUnlock) ? (
                         <span className="msh-col-actions">
                           {canApprove ? <button className="msh-approve" type="submit" name="intent" value={`approve:${lockId}`}>Approve</button> : null}
                           {canUnlock ? <button className="msh-unlock" type="submit" name="intent" value={`unlock:${lockId}`}>Unlock</button> : null}
@@ -1162,12 +1191,16 @@ export function MarksheetDesk({
         </div>
         <footer className="msh-foot">
           <p>
-            {confirmUnlock
+            {picking
+              ? picked.length
+                ? `${nf(picked.length)} ${picked.length === 1 ? "subject" : "subjects"} ticked. Marks can be edited again once unlocked.`
+                : "Tick the locked subjects to unlock, in the column headings."
+              : confirmUnlock
               ? `Unlock ${nf(heldCount)} ${heldCount === 1 ? "subject" : "subjects"}? Marks can be edited again.`
               : gapCount
                 ? `${nf(gapCount)} ${gapCount === 1 ? "pupil is" : "pupils are"} still missing a mark.`
                 : "Every pupil has a mark in every subject."}
-            {confirmUnlock ? "" : nursery ? " Averages use the band midpoints." : " Averages are weighted."}
+            {confirmUnlock || picking ? "" : nursery ? " Averages use the band midpoints." : " Averages are weighted."}
             {invalidCount ? ` ${nf(invalidCount)} ${invalidCount === 1 ? "mark is" : "marks are"} above the maximum.` : ""}
             {dirty ? " Save before approving." : ""}
           </p>
@@ -1178,13 +1211,45 @@ export function MarksheetDesk({
                   Save marks
                 </button>
               ) : null}
-              {office && heldCount && confirmUnlock ? (
+              {office && heldCount && picking ? (
                 <>
-                  <button className="msh-ghost" type="submit" name="intent" value="unlock:all" disabled={dirty}>Unlock {nf(heldCount)}</button>
+                  <button
+                    className="msh-go"
+                    type="submit"
+                    name="intent"
+                    value="unlock:selected"
+                    disabled={dirty || !picked.length}
+                  >
+                    Unlock selected{picked.length ? ` · ${nf(picked.length)}` : ""}
+                  </button>
+                  <button className="msh-ghost" type="button" onClick={leavePicking}>Cancel</button>
+                </>
+              ) : office && heldCount && confirmUnlock ? (
+                <>
+                  <button className="msh-go" type="submit" name="intent" value="unlock:all" disabled={dirty}>Unlock all · {nf(heldCount)}</button>
                   <button className="msh-ghost" type="button" onClick={() => setConfirmUnlock(false)}>Cancel</button>
                 </>
               ) : office && heldCount ? (
-                <button className="msh-ghost" type="button" onClick={() => setConfirmUnlock(true)} disabled={dirty} title={dirty ? "Save marks first." : "Unlock submitted and approved subjects."}>Unlock</button>
+                <>
+                  <button
+                    className="msh-ghost"
+                    type="button"
+                    onClick={() => setPicking(true)}
+                    disabled={dirty}
+                    title={dirty ? "Save marks first." : "Tick several locked subjects, then unlock them together."}
+                  >
+                    Select subjects
+                  </button>
+                  <button
+                    className="msh-ghost"
+                    type="button"
+                    onClick={() => setConfirmUnlock(true)}
+                    disabled={dirty}
+                    title={dirty ? "Save marks first." : "Unlock every submitted and approved subject on this sheet."}
+                  >
+                    Unlock all · {nf(heldCount)}
+                  </button>
+                </>
               ) : null}
               {office ? (
                 <button

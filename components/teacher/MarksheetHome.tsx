@@ -245,6 +245,8 @@ export function MarksheetSittingPicker({
   disciplineHref,
   kicker = "My class",
   kickerIcon = "fa-table-cells",
+  office = false,
+  termId,
 }: {
   classLabel: string;
   termLabel: string;
@@ -253,6 +255,9 @@ export function MarksheetSittingPicker({
   stream: string;
   basePath: string;
   sittings: MarksheetSittingChoice[];
+  /** Academics office only: shows the unlock tools. */
+  office?: boolean;
+  termId?: string;
   classesHref?: string;
   /** Once-per-term co-curricular marks, skills and comments. Omitted on the teacher desk. */
   cocurricularHref?: string;
@@ -315,6 +320,8 @@ export function MarksheetSittingPicker({
             stream={stream}
             campus={campus}
             basePath={basePath}
+            office={office}
+            termId={termId}
           />
         ) : (
           <>
