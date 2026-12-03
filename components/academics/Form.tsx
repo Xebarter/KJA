@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ProcessStatus } from "@/components/ProcessStatus";
 
 type Outcome = {
@@ -57,6 +57,7 @@ export function DeskForm({
   status,
   onIssued,
   quiet = false,
+  onPendingChange,
 }: {
   action: (formData: FormData) => Promise<Outcome>;
   children: React.ReactNode;
@@ -69,9 +70,16 @@ export function DeskForm({
   onIssued?: (issued: { email: string; password: string; temporary?: boolean }) => void;
   /** Compact actions: no success banner (still shows errors). Avoids layout jumps in chips/rows. */
   quiet?: boolean;
+  /** Lets a parent show a live "Saving…" state. */
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const pendingCallback = useRef(onPendingChange);
+  pendingCallback.current = onPendingChange;
+  useEffect(() => {
+    pendingCallback.current?.(pending);
+  }, [pending]);
   const [result, setResult] = useState<Outcome | null>(null);
   const [busyLabel, setBusyLabel] = useState(status ?? "Working");
   const [dismissed, setDismissed] = useState(false);

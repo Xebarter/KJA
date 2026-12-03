@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { classLabel, type ClassGroup } from "@/lib/academics";
 import type { RollPupil } from "@/lib/academics-roll";
 
-export type NurseryCommentsClassChoice = {
+export type CommentsClassChoice = {
   code: string;
   stream: string;
   campus: string;
@@ -12,13 +12,15 @@ export type NurseryCommentsClassChoice = {
   roll: number;
 };
 
-/** Arrange-style class/stream picker for Nursery Comments (mirrors MarksheetArrange). */
-export function NurseryCommentsClassMenu({
+/** Arrange-style class/stream picker shared by the Primary and Nursery comments desks (mirrors MarksheetArrange). */
+export function CommentsClassMenu({
+  section,
   groups,
   selected,
   blanksByKey,
   onChange,
 }: {
+  section: "Primary" | "Nursery";
   groups: ClassGroup<RollPupil>[];
   selected: { code: string; stream: string; campus?: string } | null;
   blanksByKey: Record<string, number>;
@@ -27,6 +29,7 @@ export function NurseryCommentsClassMenu({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
   const current = selected
@@ -45,7 +48,19 @@ export function NurseryCommentsClassMenu({
         event.preventDefault();
         setOpen(false);
         buttonRef.current?.focus();
+        return;
       }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+      const options = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="option"]') ?? []);
+      if (!options.length) return;
+      event.preventDefault();
+      const index = options.indexOf(document.activeElement as HTMLButtonElement);
+      let next = index;
+      if (event.key === "ArrowDown") next = index < 0 ? 0 : (index + 1) % options.length;
+      else if (event.key === "ArrowUp") next = index <= 0 ? options.length - 1 : index - 1;
+      else if (event.key === "Home") next = 0;
+      else next = options.length - 1;
+      options[next]?.focus();
     }
     document.addEventListener("mousedown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -84,10 +99,10 @@ export function NurseryCommentsClassMenu({
         <i className={`fa-solid fa-chevron-${open ? "up" : "down"}`} aria-hidden="true" />
       </button>
       {open ? (
-        <div className="msh-arrange-menu" role="listbox" id={listId} aria-label="Nursery classes">
-          <section className="msh-arrange-section is-sky" aria-label="Nursery">
+        <div className="msh-arrange-menu" role="listbox" id={listId} aria-label={`${section} classes`} ref={menuRef}>
+          <section className="msh-arrange-section is-sky" aria-label={section}>
             <header>
-              <span className="msh-arrange-chip is-sky">Nursery</span>
+              <span className="msh-arrange-chip is-sky">{section}</span>
               <em>{blank ? `${blank} blank in view` : "Streams"}</em>
             </header>
             <ul>

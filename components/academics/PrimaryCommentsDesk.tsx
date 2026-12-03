@@ -13,7 +13,9 @@ import type {
   PrimaryCommentsImportResult,
   PrimaryCommentsPreview,
 } from "@/app/academics_office/(desk)/comments/comments-actions";
-import { PrimaryCommentsClassMenu } from "@/components/academics/PrimaryCommentsClassMenu";
+import { askConfirm } from "@/components/AppConfirm";
+import { CommentsClassMenu } from "@/components/academics/CommentsClassMenu";
+import { jumpLearnerField } from "@/components/academics/comments-nav";
 import { ProcessStatus } from "@/components/ProcessStatus";
 import { StudentFace } from "@/components/StudentFace";
 import {
@@ -332,7 +334,8 @@ export function PrimaryCommentsDesk({
     else window.history.pushState(null, "", url);
   }
 
-  function close() {
+  async function close() {
+    if (dirtyCount > 0 && !(await askConfirm("Close without saving the remarks you have typed?"))) return;
     router.push(closeHref);
     if (savedAnyRef.current) router.refresh();
   }
@@ -501,12 +504,13 @@ export function PrimaryCommentsDesk({
     return count;
   }, [rows, mode, academicSubjects, cocurricularSubjects, classDrafts, classSaved, headDrafts, headSaved, subjectDrafts, subjectSaved, activityDrafts, activitySaved]);
 
-  async function saveClassField(pupil: RollPupil, card: PrimaryClassCommentCard | null) {
-    if (!termId || !selectedGroup || card?.status === "published") return;
+  /** Each save helper resolves true when saved (or nothing to save) and false when the save failed. */
+  async function saveClassField(pupil: RollPupil, card: PrimaryClassCommentCard | null): Promise<boolean> {
+    if (!termId || !selectedGroup || card?.status === "published") return true;
     const key = pupil.id;
     const rawValue = classDrafts[key] || "";
     const text = rawValue.trim();
-    if (text === (classSaved[key] || "").trim()) return;
+    if (text === (classSaved[key] || "").trim()) return true;
     setRowState((prev) => ({ ...prev, [key]: "saving" }));
     setRowError((prev) => ({ ...prev, [key]: "" }));
     const data = new FormData();
@@ -520,7 +524,7 @@ export function PrimaryCommentsDesk({
     if (outcome.error) {
       setRowState((prev) => ({ ...prev, [key]: "error" }));
       setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
-      return;
+      return false;
     }
     savedAnyRef.current = true;
     savedClassRef.current = { ...savedClassRef.current, [key]: text };
@@ -528,14 +532,15 @@ export function PrimaryCommentsDesk({
     setClassSaved((prev) => ({ ...prev, [key]: text }));
     setClassDrafts((prev) => (prev[key] === rawValue ? { ...prev, [key]: text } : prev));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
+    return true;
   }
 
-  async function saveHeadField(pupil: RollPupil, card: PrimaryClassCommentCard | null) {
-    if (!termId || !selectedGroup || card?.status === "published") return;
+  async function saveHeadField(pupil: RollPupil, card: PrimaryClassCommentCard | null): Promise<boolean> {
+    if (!termId || !selectedGroup || card?.status === "published") return true;
     const key = pupil.id;
     const rawValue = headDrafts[key] || "";
     const text = rawValue.trim();
-    if (text === (headSaved[key] || "").trim()) return;
+    if (text === (headSaved[key] || "").trim()) return true;
     setRowState((prev) => ({ ...prev, [key]: "saving" }));
     setRowError((prev) => ({ ...prev, [key]: "" }));
     const data = new FormData();
@@ -549,26 +554,27 @@ export function PrimaryCommentsDesk({
     if (outcome.error) {
       setRowState((prev) => ({ ...prev, [key]: "error" }));
       setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
-      return;
+      return false;
     }
     savedAnyRef.current = true;
     savedHeadRef.current = { ...savedHeadRef.current, [key]: text };
     setHeadSaved((prev) => ({ ...prev, [key]: text }));
     setHeadDrafts((prev) => (prev[key] === rawValue ? { ...prev, [key]: text } : prev));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
+    return true;
   }
 
   async function saveSubjectField(
     pupil: RollPupil,
     card: PrimaryClassCommentCard | null,
     subject: PrimaryCommentSubject,
-  ) {
-    if (!termId || !selectedGroup || !subject.id || card?.status === "published") return;
+  ): Promise<boolean> {
+    if (!termId || !selectedGroup || !subject.id || card?.status === "published") return true;
     const key = `${pupil.id}|${subject.id}`;
-    if (remarkFromMark(markByKey.get(key)?.score)) return;
+    if (remarkFromMark(markByKey.get(key)?.score)) return true;
     const rawValue = subjectDrafts[key] || "";
     const text = rawValue.trim();
-    if (text === (subjectSaved[key] || "").trim()) return;
+    if (text === (subjectSaved[key] || "").trim()) return true;
     setRowState((prev) => ({ ...prev, [key]: "saving" }));
     setRowError((prev) => ({ ...prev, [key]: "" }));
     const data = new FormData();
@@ -583,25 +589,26 @@ export function PrimaryCommentsDesk({
     if (outcome.error) {
       setRowState((prev) => ({ ...prev, [key]: "error" }));
       setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
-      return;
+      return false;
     }
     savedAnyRef.current = true;
     savedSubjectRef.current = { ...savedSubjectRef.current, [key]: text };
     setSubjectSaved((prev) => ({ ...prev, [key]: text }));
     setSubjectDrafts((prev) => (prev[key] === rawValue ? { ...prev, [key]: text } : prev));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
+    return true;
   }
 
   async function saveActivityField(
     pupil: RollPupil,
     card: PrimaryClassCommentCard | null,
     activitySlot: number,
-  ) {
-    if (!termId || !selectedGroup || card?.status === "published") return;
+  ): Promise<boolean> {
+    if (!termId || !selectedGroup || card?.status === "published") return true;
     const key = `${pupil.id}|${activitySlot}`;
     const rawValue = activityDrafts[key] || "";
     const text = rawValue.trim();
-    if (text === (activitySaved[key] || "").trim()) return;
+    if (text === (activitySaved[key] || "").trim()) return true;
     const coco = cocurricularSubjects[activitySlot - 1] || null;
     setRowState((prev) => ({ ...prev, [key]: "saving" }));
     setRowError((prev) => ({ ...prev, [key]: "" }));
@@ -619,13 +626,14 @@ export function PrimaryCommentsDesk({
     if (outcome.error) {
       setRowState((prev) => ({ ...prev, [key]: "error" }));
       setRowError((prev) => ({ ...prev, [key]: outcome.error || "Could not save." }));
-      return;
+      return false;
     }
     savedAnyRef.current = true;
     savedActivityRef.current = { ...savedActivityRef.current, [key]: text };
     setActivitySaved((prev) => ({ ...prev, [key]: text }));
     setActivityDrafts((prev) => (prev[key] === rawValue ? { ...prev, [key]: text } : prev));
     setRowState((prev) => ({ ...prev, [key]: "saved" }));
+    return true;
   }
 
   async function saveDirty() {
@@ -633,22 +641,33 @@ export function PrimaryCommentsDesk({
     setBusy("drafts");
     setError("");
     setOk("");
-    for (const { pupil, card } of rows) {
-      if (mode === "class") await saveClassField(pupil, card);
-      if (mode === "head") await saveHeadField(pupil, card);
-      if (mode === "class" || mode === "subjects") {
-        for (const subject of academicSubjects) {
-          await saveSubjectField(pupil, card, subject);
+    let failed = 0;
+    const track = async (save: Promise<boolean>) => {
+      if (!(await save)) failed += 1;
+    };
+    try {
+      for (const { pupil, card } of rows) {
+        if (mode === "class") await track(saveClassField(pupil, card));
+        if (mode === "head") await track(saveHeadField(pupil, card));
+        if (mode === "class" || mode === "subjects") {
+          for (const subject of academicSubjects) {
+            await track(saveSubjectField(pupil, card, subject));
+          }
+        }
+        if (mode === "other") {
+          for (const [index] of cocurricularSubjects.entries()) {
+            await track(saveActivityField(pupil, card, index + 1));
+          }
         }
       }
-      if (mode === "other") {
-        for (const [index] of cocurricularSubjects.entries()) {
-          await saveActivityField(pupil, card, index + 1);
-        }
-      }
+    } finally {
+      setBusy("");
     }
-    setBusy("");
-    setOk("Drafts saved.");
+    if (failed) {
+      setError(`${nf(failed)} remark${failed === 1 ? "" : "s"} could not be saved. Fix the fields marked in red and save again.`);
+    } else {
+      setOk("Drafts saved.");
+    }
   }
 
   function exportUrl(format: "pdf" | "xlsx") {
@@ -867,7 +886,7 @@ export function PrimaryCommentsDesk({
       >
         <span className="pcm-field-label">
           <strong>{label}</strong>
-          {status ? <em className={`ncm-row-status is-${state}`}>{status}</em> : null}
+          {status ? <em className={`ncm-row-status is-${state}`} role="status" aria-live="polite">{status}</em> : null}
         </span>
         {kind === "subject" ? (
           <span className="pcm-subject-row">
@@ -887,6 +906,7 @@ export function PrimaryCommentsDesk({
                   setRowState((prev) => ({ ...prev, [fieldKey]: "idle" }));
                 }}
                 onBlur={onBlur}
+                onKeyDown={jumpLearnerField}
               />
             ) : (
               <p className={filled ? "" : "is-blank"}>{filled ? value : "—"}</p>
@@ -911,6 +931,7 @@ export function PrimaryCommentsDesk({
               setRowState((prev) => ({ ...prev, [fieldKey]: "idle" }));
             }}
             onBlur={onBlur}
+            onKeyDown={jumpLearnerField}
           />
         ) : (
           <p className={filled ? "" : "is-blank"}>{filled ? value : "—"}</p>
@@ -1020,7 +1041,8 @@ export function PrimaryCommentsDesk({
               Gaps only<em>{nf(blank)}</em>
             </button>
           </div>
-          <PrimaryCommentsClassMenu
+          <CommentsClassMenu
+            section="Primary"
             groups={groups}
             selected={selected}
             blanksByKey={blanksByKey}
@@ -1111,18 +1133,40 @@ export function PrimaryCommentsDesk({
           ) : null}
         </div>
 
-        <div className="pcm-modes" role="tablist" aria-label="Comment type">
+        <div
+          className="pcm-modes"
+          role="tablist"
+          aria-label="Comment type"
+          onKeyDown={(event) => {
+            const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+            if (!keys.includes(event.key)) return;
+            const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+            const current = tabs.findIndex((tab) => tab === document.activeElement);
+            if (current < 0) return;
+            event.preventDefault();
+            const nextIndex =
+              event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? tabs.length - 1
+                  : (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+            tabs[nextIndex]?.focus();
+            tabs[nextIndex]?.click();
+          }}
+        >
           {([
-            { id: "class" as const, label: "Class teacher", icon: "fa-user" },
-            { id: "subjects" as const, label: "Subjects", icon: "fa-book" },
-            { id: "other" as const, label: "Other subjects", icon: "fa-futbol" },
-            { id: "head" as const, label: "Head Teacher", icon: "fa-user-tie" },
+            { id: "class" as const, label: "Class teacher", short: "Class", icon: "fa-user" },
+            { id: "subjects" as const, label: "Subjects", short: "Subjects", icon: "fa-book" },
+            { id: "other" as const, label: "Other subjects", short: "Other", icon: "fa-futbol" },
+            { id: "head" as const, label: "Head Teacher", short: "Head", icon: "fa-user-tie" },
           ]).map((tab) => (
             <button
               key={tab.id}
               type="button"
               role="tab"
               aria-selected={mode === tab.id}
+              aria-label={tab.label}
+              tabIndex={mode === tab.id ? 0 : -1}
               className={mode === tab.id ? "is-on" : ""}
               onClick={() => {
                 setMode(tab.id);
@@ -1131,7 +1175,8 @@ export function PrimaryCommentsDesk({
               }}
             >
               <i className={`fa-solid ${tab.icon}`} aria-hidden="true" />
-              {tab.label}
+              <span className="pcm-tab-long">{tab.label}</span>
+              <span className="pcm-tab-short" aria-hidden="true">{tab.short}</span>
             </button>
           ))}
         </div>
@@ -1323,6 +1368,18 @@ export function PrimaryCommentsDesk({
                         ? `No learners match “${query.trim()}”.`
                         : "No active pupils in this stream."}
                   </p>
+                  {gapsOnly || query.trim() ? (
+                    <button
+                      type="button"
+                      className="msh-ghost"
+                      onClick={() => {
+                        setGapsOnly(false);
+                        setQuery("");
+                      }}
+                    >
+                      Show every learner
+                    </button>
+                  ) : null}
                 </div>
               )}
             </div>

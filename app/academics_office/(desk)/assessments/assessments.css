@@ -1,4 +1,4 @@
-/* Academics assessments. Papers and mark progress for the current term. */
+﻿/* Academics assessments. Papers and mark progress for the current term. */
 
 .asm-page { display: grid; gap: 1.15rem; }
 .asm-page > .admin-hero { margin: 0; }
@@ -1113,6 +1113,7 @@ dialog.msh-screen {
   z-index: 80;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   max-width: none;
   max-height: none;
   margin: 0;
@@ -1620,8 +1621,9 @@ html.kja-is-desktop dialog.msh-screen::backdrop {
   background: #19232b;
   box-shadow: 8px 0 12px -12px rgba(25, 35, 43, .45);
 }
+.msh-table { --msh-group-h: 28px; }
 .msh-table thead tr.msh-subject-row th {
-  top: 28px;
+  top: var(--msh-group-h);
   z-index: 3;
 }
 .msh-pupil {
@@ -1750,12 +1752,12 @@ html.kja-is-desktop dialog.msh-screen::backdrop {
 .msh-state {
   display: inline-flex;
   align-items: center;
-  height: 16px;
-  padding: 0 .35rem;
+  height: 20px;
+  padding: 0 .5rem;
   border-radius: 999px;
   background: #fbf3e4;
   color: #8a5a12;
-  font-size: .6rem;
+  font-size: .66rem;
   font-style: normal;
   font-weight: 700;
   letter-spacing: .02em;
@@ -1764,6 +1766,8 @@ html.kja-is-desktop dialog.msh-screen::backdrop {
 .msh-state.is-submitted { background: #e7eef6; color: #1e4d73; }
 .msh-state.is-approved { background: #e7f3ea; color: #127238; }
 .msh-col.is-approved { background: #f7fbf8; }
+/* Locked columns keep a green cap even when the group colour overrides the fill. */
+.msh-col.is-approved { box-shadow: inset 0 3px 0 #127238, inset 0 -1px 0 #e6e1d6; }
 .msh-col button {
   height: 20px;
   padding: 0 .45rem;
@@ -1824,17 +1828,19 @@ html.kja-is-desktop dialog.msh-screen::backdrop {
 .msh-mark.is-pos.is-top { background: #f8f1d4; }
 .msh-field {
   width: 4.4rem;
-  height: 28px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
+  height: 30px;
+  border: 1px solid #efeae2;
+  border-bottom-color: #e2ddd4;
+  border-radius: 8px;
+  background: #fcfbf8;
   color: inherit;
   font: inherit;
   font-weight: 700;
   text-align: center;
 }
 .msh-field:hover { border-color: #e6e1d6; background: #fff; }
-.msh-field:focus { border-color: #c9a227; background: #fff; outline: none; }
+.msh-field:focus { border-color: #c9a227; background: #fff; outline: none; box-shadow: 0 0 0 3px rgba(201, 162, 39, .22); }
+.msh-field[aria-invalid="true"] { border-color: #d98a94; background: #fdecee; color: #9a3040; }
 select.msh-field { width: 6.4rem; text-align: left; }
 .msh-abs {
   width: auto;
@@ -2168,28 +2174,25 @@ dialog.msh-screen.msh-dsba {
   --nur-teal-soft: #eaf6f4;
   --nur-apricot-soft: #fff3e8;
   --nur-indigo-soft: #eef2fb;
-  --dsba-ink: #17262f;
-  --dsba-muted: #5a6b76;
-  --dsba-line: rgba(23, 38, 47, 0.09);
+  --dsba-ink: #19232b;
+  --dsba-muted: #6d6458;
+  --dsba-line: #efeae2;
   --dsba-panel: #ffffff;
-  --dsba-accent: var(--nur-sky);
-  --dsba-accent-deep: #247691;
+  --dsba-accent: #19232b;
+  --dsba-accent-deep: #2b3844;
   --dsba-sheet-max: 74rem;
-  background:
-    radial-gradient(120% 80% at 100% -10%, rgba(47, 151, 184, 0.12), transparent 55%),
-    radial-gradient(90% 60% at -5% 100%, rgba(63, 157, 110, 0.08), transparent 50%),
-    #f3f7f9;
+  background: #f6f3ed;
   color: var(--dsba-ink);
 }
 dialog.msh-screen.msh-dsba .msh-bar {
-  border-top: 3px solid var(--nur-sun);
+  border-top: 3px solid #c9a227;
   border-bottom: 0;
   padding: 0.8rem 1.1rem 0.85rem;
-  background: #1a5f76;
+  background: #19232b;
   color: #fff;
 }
 dialog.msh-screen.msh-dsba .msh-bar-copy p:first-child {
-  color: #f3d58a;
+  color: #c9a227;
 }
 dialog.msh-screen.msh-dsba .msh-bar-copy p { color: rgba(255, 255, 255, 0.78); }
 dialog.msh-screen.msh-dsba .msh-bar h1 {
@@ -2218,22 +2221,32 @@ dialog.msh-screen.msh-dsba .msh-foot {
   backdrop-filter: blur(8px);
 }
 dialog.msh-screen.msh-dsba .msh-go {
-  background: var(--nur-leaf);
+  background: #19232b;
   border-radius: 10px;
-  box-shadow: none;
+  box-shadow: inset 0 -2px 0 #c9a227;
 }
 dialog.msh-screen.msh-dsba .msh-go:hover:not(:disabled) {
-  background: #34865c;
+  background: #2b3844;
 }
 dialog.msh-screen.msh-dsba .msh-ghost {
-  border-color: rgba(47, 151, 184, 0.32);
+  border-color: #e2ddd4;
   border-radius: 10px;
   background: #fff;
-  color: var(--dsba-accent-deep);
+  color: #19232b;
 }
 dialog.msh-screen.msh-dsba .msh-ghost:hover {
-  border-color: var(--nur-sky);
-  background: var(--nur-sky-soft);
+  border-color: #19232b;
+  background: #f3efe8;
+}
+/* Save draft is a quiet outline until there is something to save; Save and submit stays the strong action. */
+dialog.msh-screen.msh-dsba .msh-save-draft.is-dirty {
+  border-color: #c9a227;
+  box-shadow: 0 0 0 3px rgba(201, 162, 39, 0.2);
+}
+dialog.msh-screen.msh-dsba .msh-save-draft:disabled {
+  border-color: #efeae2;
+  color: #8a8174;
+  cursor: default;
 }
 dialog.msh-screen.msh-dsba.is-pupil .msh-foot p {
   max-width: 28rem;
@@ -2858,3 +2871,222 @@ dialog.msh-screen.msh-dsba.is-pupil .msh-foot p {
   .msh-bar-stats small { color: #6d6458 !important; }
 }
 
+
+/* ---- Marksheet desk polish: bar meter, status chip, legend, gap badges, notices, small screens ---- */
+.msh-meter {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  max-width: 26rem;
+  margin-top: .45rem;
+}
+.msh-meter-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .16);
+}
+.msh-meter-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #c9a227;
+  transition: width .25s ease;
+}
+.msh-meter em {
+  flex: none;
+  color: rgba(255, 255, 255, .72);
+  font-size: .66rem;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.msh-bar-status { flex: none; }
+.msh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  height: 28px;
+  padding: 0 .7rem;
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, .85);
+  font-size: .72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.msh-chip i { font-size: .62rem; }
+.msh-chip.is-dirty { border-color: #c9a227; background: rgba(201, 162, 39, .18); color: #f3d98a; }
+.msh-chip.is-saving { border-color: rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .1); }
+.msh-chip.is-saved i { color: #7fd09a; }
+
+.msh-tools .asm-search,
+.msh-tools .asm-statuses button,
+.msh-tools .msh-streams,
+.msh-tools .msh-print,
+.msh-tools .msh-export-trigger,
+.msh-tools .msh-arrange-trigger { height: 36px; border-radius: 10px; }
+.msh-tools .msh-arrange-trigger { border-color: #e6e1d6; background: #fff; color: #19232b; }
+.msh-tools .msh-arrange-trigger:hover { border-color: #19232b; background: #f7f4ee; }
+.msh-tools .msh-arrange.is-open .msh-arrange-trigger,
+.msh-tools .msh-arrange-trigger:focus-visible {
+  border-color: #c9a227;
+  background: #fffdf7;
+  box-shadow: 0 0 0 3px rgba(201, 162, 39, .22);
+}
+.msh-tools .asm-search:focus-within { border-color: #c9a227; box-shadow: 0 0 0 3px rgba(201, 162, 39, .22); }
+
+.msh-legend {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem 1rem;
+  margin: 0;
+  padding: .4rem 1rem;
+  border-bottom: 1px solid #efeae2;
+  background: #fcfbf8;
+  color: #6d6458;
+  font-size: .72rem;
+  list-style: none;
+}
+.msh-legend li { display: inline-flex; align-items: center; gap: .4rem; }
+.msh-legend .msh-legend-keys { margin-left: auto; color: #8a8174; }
+
+.msh-notice,
+.msh-form .acd-feedback.is-error {
+  margin: 0;
+  padding: .55rem 1.15rem;
+  font-size: .8rem;
+}
+.msh-notice { background: #e7f3ea; color: #127238; }
+.msh-form .acd-feedback.is-error {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  border-top: 1px solid #e7b7b7;
+  background: #fdecee;
+  color: #9a3040;
+}
+.msh-export-error { border-bottom: 1px solid #e7b7b7; }
+
+.msh-gap-badge {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  margin-top: .1rem;
+  padding: 0 .4rem;
+  border-radius: 999px;
+  background: #fbf3e4;
+  color: #8a5a12;
+  font-size: .62rem;
+  font-style: normal;
+  font-weight: 700;
+}
+.msh-over { display: block; margin-top: .1rem; color: #9a3040; font-size: .62rem; font-weight: 700; }
+.msh-abs-tap { display: none; }
+
+.msh-empty {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  flex-wrap: wrap;
+}
+.msh-empty i { color: #c9a227; }
+
+.msh-arrange-menu { max-width: calc(100vw - 1.5rem); }
+
+@media (max-width: 720px) {
+  .msh-bar { gap: .6rem; padding: .65rem .85rem; }
+  .msh-bar-copy { flex: 1 1 60%; }
+  .msh-bar-stats {
+    order: 3;
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .4rem;
+    margin: 0;
+  }
+  .msh-bar-stats div {
+    padding: .35rem .6rem;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 10px;
+  }
+  .msh-bar-status { order: 2; }
+  .msh-tools { display: grid; grid-template-columns: 1fr; gap: .5rem; padding: .6rem .85rem; }
+  .msh-tools > *,
+  .msh-tools .msh-export { width: 100%; max-width: none; margin-left: 0; }
+  .msh-tools .asm-statuses { display: flex; }
+  .msh-tools .asm-statuses button { flex: 1 1 0; justify-content: center; }
+  .msh-tools .msh-arrange-trigger,
+  .msh-tools .msh-export-trigger,
+  .msh-tools .msh-streams,
+  .msh-tools .msh-print { width: 100%; justify-content: center; }
+  .msh-legend .msh-legend-keys { display: none; }
+  .msh-pupil { width: 8.5rem; min-width: 8.5rem; max-width: 8.5rem; }
+  .msh-pupil .msh-face { display: none; }
+  .msh-col { min-width: 6.4rem; }
+  .msh-foot-actions > *,
+  .msh-foot > div > * { flex: 1 1 auto; }
+}
+
+@media (pointer: coarse) {
+  .msh-field { height: 44px; min-width: 3.6rem; font-size: 16px; }
+  select.msh-field { height: 44px; }
+  .msh-tools .asm-search,
+  .msh-tools .asm-statuses button,
+  .msh-tools .msh-streams,
+  .msh-tools .msh-print,
+  .msh-tools .msh-export-trigger,
+  .msh-tools .msh-arrange-trigger,
+  .msh-close,
+  .msh-ghost,
+  .msh-go { min-height: 44px; }
+  .msh-col button { height: 32px; padding: 0 .7rem; }
+  .msh-abs-tap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    height: 24px;
+    margin-top: .2rem;
+    border: 1px solid #e6e1d6;
+    border-radius: 999px;
+    background: #fff;
+    color: #8a5a12;
+    font: inherit;
+    font-size: .64rem;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+  .msh-dsba-chip { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msh-meter-track > span { transition: none; }
+}
+
+@media print {
+  .msh-legend,
+  .msh-notice,
+  .msh-bar-status,
+  .msh-meter,
+  .msh-abs-tap,
+  .msh-gap-badge { display: none !important; }
+}
+
+/* Office marksheet page: empty states sit on the same cream card as the reports pages */
+.msh-page .apl-empty {
+  margin: 1rem 0;
+  padding: 2.6rem 1.2rem;
+  border: 1px solid #e6e1d6;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(25, 35, 43, .04);
+}
+.msh-page .apl-empty > span { background: #f3efe8; color: #8a5a12; }
+.msh-page .apl-empty h2 { color: #19232b; font-family: Yantramanav, Roboto, sans-serif; letter-spacing: -.01em; }

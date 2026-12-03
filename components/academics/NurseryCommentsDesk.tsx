@@ -8,7 +8,9 @@ import {
   type NurseryCommentsImportResult,
   type NurseryCommentsPreview,
 } from "@/app/academics_office/(desk)/comments/comments-actions";
-import { NurseryCommentsClassMenu } from "@/components/academics/NurseryCommentsClassMenu";
+import { CommentsClassMenu } from "@/components/academics/CommentsClassMenu";
+import { askConfirm } from "@/components/AppConfirm";
+import { jumpLearnerField } from "@/components/academics/comments-nav";
 import { ProcessStatus } from "@/components/ProcessStatus";
 import { StudentFace } from "@/components/StudentFace";
 import { ACADEMICS_BASE, classLabel, streamQuery, type ClassGroup } from "@/lib/academics";
@@ -202,7 +204,8 @@ export function NurseryCommentsDesk({
     else window.history.pushState(null, "", url);
   }
 
-  function close() {
+  async function close() {
+    if (dirtyCountRef.current > 0 && !(await askConfirm("Close without saving the remarks you have typed?"))) return;
     router.push(closeHref);
     if (savedAnyRef.current) router.refresh();
   }
@@ -282,15 +285,18 @@ export function NurseryCommentsDesk({
       }).length,
     [byPupil, drafts, saved],
   );
+  const dirtyCountRef = useRef(0);
+  dirtyCountRef.current = dirtyCount;
 
-  async function saveRow(studentId: string) {
+  /** True when the remark is saved or there was nothing to save; false when the save failed. */
+  async function saveRow(studentId: string): Promise<boolean> {
     const card = byPupil.get(studentId);
     const pupil = selectedGroup?.pupils.find((entry) => entry.id === studentId);
-    if (!termId || !selected || !pupil) return;
-    if (card?.status === "published") return;
+    if (!termId || !selected || !pupil) return true;
+    if (card?.status === "published") return true;
     const rawValue = drafts[studentId] ?? "";
     const value = rawValue.trim();
-    if ((saved[studentId] ?? "").trim() === value) return;
+    if ((saved[studentId] ?? "").trim() === value) return true;
     setRowState((prev) => ({ ...prev, [studentId]: "saving" }));
     setRowError((prev) => ({ ...prev, [studentId]: "" }));
     const data = new FormData();
@@ -304,7 +310,7 @@ export function NurseryCommentsDesk({
     if (outcome.error) {
       setRowState((prev) => ({ ...prev, [studentId]: "error" }));
       setRowError((prev) => ({ ...prev, [studentId]: outcome.error || "Comment could not be saved." }));
-      return;
+      return false;
     }
     savedAnyRef.current = true;
     savedMapRef.current = { ...savedMapRef.current, [studentId]: value };
@@ -312,6 +318,7 @@ export function NurseryCommentsDesk({
     setSaved((prev) => ({ ...prev, [studentId]: value }));
     setDrafts((prev) => (prev[studentId] === rawValue ? { ...prev, [studentId]: value } : prev));
     setRowState((prev) => ({ ...prev, [studentId]: "saved" }));
+    return true;
   }
 
   async function saveDirty() {
@@ -325,8 +332,18 @@ export function NurseryCommentsDesk({
     setError("");
     setOk("");
     try {
-      for (const id of dirty) await saveRow(id);
-      setOk(dirty.length === 1 ? "Draft saved." : `${nf(dirty.length)} drafts saved.`);
+      let failed = 0;
+      for (const id of dirty) {
+        if (!(await saveRow(id))) failed += 1;
+      }
+      const savedCount = dirty.length - failed;
+      if (failed) {
+        setError(
+          `${nf(failed)} remark${failed === 1 ? "" : "s"} could not be saved${savedCount ? `; ${nf(savedCount)} saved` : ""}. Fix the rows marked in red and save again.`,
+        );
+      } else {
+        setOk(dirty.length === 1 ? "Draft saved." : `${nf(dirty.length)} drafts saved.`);
+      }
     } finally {
       setBusy("");
     }
@@ -564,16 +581,16 @@ export function NurseryCommentsDesk({
               <dd>{nf(stats.onRoll)}</dd>
             </div>
             <div>
-              <dt>With comment</dt>
+              <dt>Complete</dt>
               <dd>{nf(stats.withComment)}</dd>
             </div>
             <div>
-              <dt>Blank</dt>
+              <dt>Gaps</dt>
               <dd>{nf(stats.blank)}</dd>
             </div>
             <div>
-              <dt>On cards</dt>
-              <dd>{nf(rows.filter((row) => row.card?.report_card_id).length)}</dd>
+              <dt>Unsaved</dt>
+              <dd>{nf(dirtyCount)}</dd>
             </div>
           </dl>
           <button type="button" className="msh-close" onClick={close}>
@@ -602,7 +619,8 @@ export function NurseryCommentsDesk({
               Gaps only<em>{nf(stats.blank)}</em>
             </button>
           </div>
-          <NurseryCommentsClassMenu
+          <CommentsClassMenu
+            section="Nursery"
             groups={groups}
             selected={selected}
             blanksByKey={blanksByKey}
@@ -771,8 +789,9 @@ export function NurseryCommentsDesk({
                                     setRowState((prev) => ({ ...prev, [pupil.id]: "idle" }));
                                   }}
                                   onBlur={() => void saveRow(pupil.id)}
+                                  onKeyDown={jumpLearnerField}
                                 />
-                                <span className={`ncm-row-status is-${state}`}>
+                                <span className={`ncm-row-status is-${state}`} role="status" aria-live="polite">
                                   {state === "saving"
                                     ? "Saving…"
                                     : state === "saved"
@@ -805,6 +824,18 @@ export function NurseryCommentsDesk({
                         ? `No learners match “${query.trim()}”.`
                         : "No active pupils in this stream."}
                   </p>
+                  {gapsOnly || query.trim() ? (
+                    <button
+                      type="button"
+                      className="msh-ghost"
+                      onClick={() => {
+                        setGapsOnly(false);
+                        setQuery("");
+                      }}
+                    >
+                      Show every learner
+                    </button>
+                  ) : null}
                 </div>
               )}
             </div>

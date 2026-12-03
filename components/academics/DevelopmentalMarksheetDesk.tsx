@@ -8,7 +8,9 @@ import {
   saveSkillRatings,
 } from "@/app/academics_office/(desk)/actions";
 import { askConfirm } from "@/components/AppConfirm";
+import { DeskStatusChip } from "@/components/academics/DeskStatusChip";
 import { DeskForm } from "@/components/academics/Form";
+import { MarksheetBar } from "@/components/academics/MarksheetBar";
 import { StudentFace } from "@/components/StudentFace";
 import { filenameFromDisposition, saveClientDownload } from "@/lib/client-download";
 import type { ProgressCodeRow, SkillValueKind } from "@/lib/nursery-dsba";
@@ -99,6 +101,7 @@ export function DevelopmentalMarksheetDesk({
   const [arrangeOpen, setArrangeOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [saving, setSaving] = useState(false);
   const [activePupilId, setActivePupilId] = useState<string | null>(null);
 
   // Office lock only — submitted sheets stay editable on the pupil sheet.
@@ -161,6 +164,16 @@ export function DevelopmentalMarksheetDesk({
   }, [activePupilId]);
 
   const dirty = JSON.stringify(entries) !== saved;
+
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   const modeled = useMemo(
     () =>
@@ -355,39 +368,21 @@ export function DevelopmentalMarksheetDesk({
         close();
       }}
     >
-      <header className="msh-bar">
-        <div className="msh-bar-copy">
-          <p>Developmental assessment</p>
-          <h1 id="msh-dsba-title">{heading.classLabel}</h1>
-          <p>
-            {heading.sittingName} · {heading.kindLabel} · {heading.heldLabel} · {heading.termLabel}
-          </p>
-        </div>
-        <dl className="msh-bar-stats">
-          <div>
-            <dt>On roll</dt>
-            <dd>{nf(pupils.length)}</dd>
-          </div>
-          <div>
-            <dt>Entered</dt>
-            <dd>
-              {nf(entered)}
-              <small> / {nf(places)}</small>
-            </dd>
-          </div>
-          <div>
-            <dt>Gaps</dt>
-            <dd>{nf(gapCount)}</dd>
-          </div>
-          <div>
-            <dt>Status</dt>
-            <dd>{phase === "approved" ? "Locked" : phase === "submitted" ? "Submitted" : "Open"}</dd>
-          </div>
-        </dl>
-        <button type="button" className="msh-close" onClick={close}>
-          <i className="fa-solid fa-xmark" aria-hidden="true" /> Close
-        </button>
-      </header>
+      <MarksheetBar
+        kicker="Developmental assessment"
+        title={heading.classLabel}
+        titleId="msh-dsba-title"
+        subtitle={`${heading.sittingName} · ${heading.kindLabel} · ${heading.heldLabel} · ${heading.termLabel}`}
+        stats={[
+          { label: "On roll", value: nf(pupils.length) },
+          { label: "Entered", value: <>{nf(entered)}<small> / {nf(places)}</small></> },
+          { label: "Gaps", value: nf(gapCount) },
+          { label: "Status", value: phase === "approved" ? "Locked" : phase === "submitted" ? "Submitted" : "Open" },
+        ]}
+        progress={{ percent: places ? (entered / places) * 100 : 0, label: "Codes entered" }}
+        status={locked ? null : <DeskStatusChip dirty={dirty} saving={saving} />}
+        onClose={() => void close()}
+      />
 
       {!activePupilId ? (
         <div className="msh-tools">
@@ -499,7 +494,7 @@ export function DevelopmentalMarksheetDesk({
         </p>
       ) : null}
 
-      <DeskForm action={persistRatings} className="msh-form" refresh={false}>
+      <DeskForm action={persistRatings} className="msh-form" refresh={false} onPendingChange={setSaving}>
         <input type="hidden" name="assessment_id" value={assessmentId} />
         {pupils.map((pupil) =>
           flatSkills.map((skill) => (
@@ -756,8 +751,8 @@ export function DevelopmentalMarksheetDesk({
           <div className="msh-foot-actions">
             {!locked ? (
               <>
-                <button className="msh-go" type="submit">
-                  Save
+                <button className={dirty ? "msh-ghost msh-save-draft is-dirty" : "msh-ghost msh-save-draft"} type="submit" disabled={!dirty}>
+                  Save draft
                 </button>
                 <button className="msh-go" type="submit" name="intent" value="submit">
                   Save &amp; submit

@@ -5,7 +5,9 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { saveMarksheet, saveMarksheetScores } from "@/app/academics_office/(desk)/actions";
+import { DeskStatusChip } from "@/components/academics/DeskStatusChip";
 import { DeskForm } from "@/components/academics/Form";
+import { MarksheetBar } from "@/components/academics/MarksheetBar";
 import { MarksheetArrange } from "@/components/academics/MarksheetArrange";
 import { StudentFace } from "@/components/StudentFace";
 import { ACADEMICS_BASE, ranks, weightedPercent } from "@/lib/academics";
@@ -224,6 +226,30 @@ export function MarksheetDesk({
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [autoAdvance, setAutoAdvance] = useState(false);
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    try {
+      setAutoAdvance(window.localStorage.getItem("kja-marksheet-auto-advance") === "1");
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+
+  function toggleAutoAdvance() {
+    setAutoAdvance((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem("kja-marksheet-auto-advance", next ? "1" : "0");
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+  }
 
   function sittingHref(combine: boolean) {
     return marksheetHref({
@@ -276,6 +302,22 @@ export function MarksheetDesk({
 
   const dirty = JSON.stringify(entries) !== saved;
   const editable = subjects.some((subject) => subject.editable);
+
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   const modeled = useMemo(() => pupils.map((pupil) => {
     const marks = subjects.map((subject, index) => {
@@ -437,6 +479,10 @@ export function MarksheetDesk({
   });
   const visibleStats = visibleIndexes.map((index) => subjectStats[index]);
   const gapCount = modeled.filter((row) => visibleIndexes.some((markIndex) => row.marks[markIndex]?.blank)).length;
+  const invalidCount = modeled.reduce(
+    (sum, row) => sum + visibleIndexes.filter((markIndex) => row.marks[markIndex]?.invalid).length,
+    0,
+  );
   const entered = visibleStats.reduce((sum, subject) => sum + subject.entered, 0);
   const places = visibleStats.reduce((sum, subject) => sum + subject.entered + subject.blank, 0);
   const readyCount = visibleStats.reduce((sum, subject) => sum + subject.ready, 0);
@@ -450,7 +496,8 @@ export function MarksheetDesk({
     : null;
   const columns = visibleSubjects.length + 3;
 
-  function close() {
+  async function close() {
+    if (dirty && !(await askConfirm("Leave without saving these marks?"))) return;
     router.push(closeHref);
   }
 
@@ -479,8 +526,107 @@ export function MarksheetDesk({
     }
   }
 
+  /** Jump to an edge of the grid: first/last row in this column, or first/last subject in this row. */
+  function edge(from: HTMLElement, toEnd: boolean, byRow: boolean) {
+    const row = Number(from.dataset.row);
+    const col = Number(from.dataset.col);
+    const all = Array.from(gridRef.current?.querySelectorAll<HTMLElement>(".msh-field[data-row]") || []).filter(
+      (field) => !field.hasAttribute("disabled") && !field.closest("tr[hidden]"),
+    );
+    const pool = all.filter((field) => (byRow ? Number(field.dataset.col) === col : Number(field.dataset.row) === row));
+    const target = toEnd ? pool[pool.length - 1] : pool[0];
+    if (!target) return;
+    target.focus();
+    if (target instanceof HTMLInputElement) target.select();
+  }
+
+  function nextGap() {
+    const fields = Array.from(gridRef.current?.querySelectorAll<HTMLElement>(".msh-field[data-row]") || []).filter(
+      (field) => !field.hasAttribute("disabled") && !field.closest("tr[hidden]"),
+    );
+    const blank = fields.filter((field) => {
+      if (field instanceof HTMLButtonElement) return false;
+      return (field as HTMLInputElement | HTMLSelectElement).value === "";
+    });
+    if (!blank.length) {
+      setNotice("No gaps left in this view.");
+      return;
+    }
+    const active = document.activeElement;
+    const after = blank.find((field) => active instanceof Node && (active.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+    const target = after || blank[0];
+    target.focus();
+    target.scrollIntoView({ block: "center", inline: "center" });
+    if (target instanceof HTMLInputElement) target.select();
+  }
+
+  function cleanScore(raw: string) {
+    const stripped = raw.replace(/[^\d.]/g, "");
+    const parts = stripped.split(".");
+    return parts.length > 1 ? `${parts[0]}.${parts.slice(1).join("").slice(0, 2)}` : parts[0];
+  }
+
+  /** Paste a block copied from Excel: tabs move across subjects, new lines move down pupils. */
+  function onFieldPaste(event: React.ClipboardEvent<HTMLInputElement>) {
+    const text = event.clipboardData.getData("text");
+    if (!/[\t\r\n]/.test(text.trim())) return;
+    event.preventDefault();
+    const startRow = Number(event.currentTarget.dataset.row);
+    const startCol = Number(event.currentTarget.dataset.col);
+    const lines = text.replace(/\r/g, "").split("\n");
+    if (lines.length && lines[lines.length - 1] === "") lines.pop();
+    const updates: Array<{ pupil: string; subject: string; next: Partial<Entry> }> = [];
+    lines.forEach((line, r) => {
+      line.split("\t").forEach((cell, c) => {
+        const value = cell.trim();
+        if (!value) return;
+        const field = gridRef.current?.querySelector<HTMLElement>(`[data-row="${startRow + r}"][data-col="${startCol + c}"]`);
+        if (!(field instanceof HTMLInputElement) || field.disabled) return;
+        const pupil = field.dataset.pupil;
+        const subject = field.dataset.subject;
+        if (!pupil || !subject) return;
+        if (/^(abs|absent|m)$/i.test(value)) updates.push({ pupil, subject, next: { missed: true, score: "", bandId: "" } });
+        else {
+          const score = cleanScore(value);
+          if (score) updates.push({ pupil, subject, next: { score, missed: false } });
+        }
+      });
+    });
+    if (!updates.length) {
+      setNotice("Nothing could be pasted here.");
+      return;
+    }
+    setEntries((current) => {
+      const out = { ...current };
+      for (const update of updates) {
+        const id = cellKey(update.pupil, update.subject);
+        const prev = out[id] || { score: "", bandId: "", missed: false };
+        out[id] = { ...prev, ...update.next };
+      }
+      return out;
+    });
+    setNotice(`Pasted ${nf(updates.length)} mark${updates.length === 1 ? "" : "s"}. Check them, then save.`);
+  }
+
   function onFieldKeyDown(event: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>, pupilId: string, subjectId: string) {
     const target = event.currentTarget;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      if (dirty && !saving) saveButtonRef.current?.click();
+      return;
+    }
+    if (event.key === "Home" || event.key === "End") {
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        edge(target, event.key === "End", true);
+        return;
+      }
+      if (!(target instanceof HTMLInputElement)) {
+        event.preventDefault();
+        edge(target, event.key === "End", false);
+        return;
+      }
+    }
     if (target instanceof HTMLSelectElement && (event.key === "ArrowUp" || event.key === "ArrowDown")) return;
     if (event.key === "Enter" || event.key === "ArrowDown") {
       event.preventDefault();
@@ -493,6 +639,14 @@ export function MarksheetDesk({
       return;
     }
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      if (target instanceof HTMLInputElement && !event.shiftKey) {
+        // Move the caret while there is text to move through; hop to the next cell at the edge
+        // (or when the whole value is selected, which is how a cell opens).
+        const start = target.selectionStart ?? 0;
+        const end = target.selectionEnd ?? 0;
+        const atEdge = event.key === "ArrowLeft" ? start === 0 : end === target.value.length;
+        if (!atEdge) return;
+      }
       event.preventDefault();
       step(target, 0, event.key === "ArrowLeft" ? -1 : 1);
       return;
@@ -601,26 +755,25 @@ export function MarksheetDesk({
         close();
       }}
     >
-      <header className="msh-bar">
-        <div className="msh-bar-copy">
-          <p>Assessment</p>
-          <h1 id="msh-title">{heading.classLabel}</h1>
-          <p>
-            {identity.combined
-              ? `${identity.name} · ${heading.kindLabel} · ${heading.heldLabel} · ${heading.termLabel}`
-              : `${identity.name} · ${heading.kindLabel} · ${heading.heldLabel} · ${heading.termLabel}${identity.combine ? " · All streams" : ""}`}
-          </p>
-        </div>
-        <dl className="msh-bar-stats">
-          <div><dt>On roll</dt><dd>{nf(pupils.length)}</dd></div>
-          <div><dt>Marks in</dt><dd>{nf(entered)}<small> / {nf(places)}</small></dd></div>
-          <div><dt>To approve</dt><dd>{nf(readyCount)}</dd></div>
-          <div><dt>Average</dt><dd>{classAverage === null ? "-" : percentText(classAverage)}</dd></div>
-        </dl>
-        <button type="button" className="msh-close" onClick={close}>
-          <i className="fa-solid fa-xmark" aria-hidden="true" /> Close
-        </button>
-      </header>
+      <MarksheetBar
+        kicker="Assessment"
+        title={heading.classLabel}
+        titleId="msh-title"
+        subtitle={
+          identity.combined
+            ? `${identity.name} · ${heading.kindLabel} · ${heading.heldLabel} · ${heading.termLabel}`
+            : `${identity.name} · ${heading.kindLabel} · ${heading.heldLabel} · ${heading.termLabel}${identity.combine ? " · All streams" : ""}`
+        }
+        stats={[
+          { label: "On roll", value: nf(pupils.length) },
+          { label: "Marks in", value: <>{nf(entered)}<small> / {nf(places)}</small></> },
+          { label: "To approve", value: nf(readyCount) },
+          { label: "Average", value: classAverage === null ? "-" : percentText(classAverage) },
+        ]}
+        progress={{ percent: places ? (entered / places) * 100 : 0, label: "Marks entered" }}
+        status={editable ? <DeskStatusChip dirty={dirty} saving={saving} /> : null}
+        onClose={() => void close()}
+      />
       <div className="msh-tools">
         <label className="asm-search">
           <i className="fa-solid fa-magnifying-glass" aria-hidden="true" />
@@ -636,6 +789,22 @@ export function MarksheetDesk({
           <button type="button" className={gapsOnly ? "is-on" : ""} aria-pressed={gapsOnly} onClick={() => setGapsOnly((current) => !current)}>
             Gaps only<em>{nf(gapCount)}</em>
           </button>
+          {editable ? (
+            <button type="button" onClick={nextGap} title="Jump to the next blank mark">
+              Next gap
+            </button>
+          ) : null}
+          {editable && !nursery ? (
+            <button
+              type="button"
+              className={autoAdvance ? "is-on" : ""}
+              aria-pressed={autoAdvance}
+              onClick={toggleAutoAdvance}
+              title="Move to the next pupil automatically once a mark is complete. Leave off if marks use decimals."
+            >
+              Auto-next
+            </button>
+          ) : null}
         </div>
         <MarksheetArrange
           sort={sort}
@@ -707,7 +876,16 @@ export function MarksheetDesk({
         </button>
       </div>
       {exportError ? <p className="msh-export-error" role="alert">{exportError}</p> : null}
-      <DeskForm action={saveAction} className="msh-form">
+      {notice ? <p className="msh-notice" role="status">{notice}</p> : null}
+      {editable ? (
+        <ul className="msh-legend" aria-label="Column status key">
+          <li><em className="msh-state is-open">Open</em> marks can still change</li>
+          <li><em className="msh-state is-submitted">Submitted</em> sent to the office</li>
+          <li><em className="msh-state is-approved">Locked</em> approved</li>
+          <li className="msh-legend-keys">Arrows or Enter move · Ctrl+S saves · M marks absent · paste from Excel</li>
+        </ul>
+      ) : null}
+      <DeskForm action={saveAction} className="msh-form" onPendingChange={setSaving}>
         <input type="hidden" name="term_id" value={identity.termId} />
         <input type="hidden" name="name" value={identity.name} />
         <input type="hidden" name="kind" value={identity.kind} />
@@ -796,7 +974,7 @@ export function MarksheetDesk({
               </tr>
             </thead>
             <tbody>
-              {lines.map(({ row, no, show, slot: lineSlot, displayAverage }) => (
+              {lines.map(({ row, no, show, slot: lineSlot, displayAverage, viewGaps }) => (
                 <tr key={row.id} hidden={!show}>
                   <th className="msh-pupil" scope="row">
                     <span className="msh-who">
@@ -804,6 +982,11 @@ export function MarksheetDesk({
                       <span>
                         <Link href={row.pupil.href}>{row.pupil.name}</Link>
                         <small>{String(no).padStart(2, "0")}{row.number ? ` · ${row.number}` : ""}{identity.combine && row.pupil.stream ? ` · ${row.pupil.stream}` : ""}</small>
+                        {viewGaps > 0 && editable ? (
+                          <em className="msh-gap-badge" title={`${viewGaps} blank mark${viewGaps === 1 ? "" : "s"}`}>
+                            {viewGaps} gap{viewGaps === 1 ? "" : "s"}
+                          </em>
+                        ) : null}
                       </span>
                     </span>
                   </th>
@@ -842,6 +1025,7 @@ export function MarksheetDesk({
                               type="button"
                               {...fieldProps}
                               className="msh-field msh-abs"
+                              title="Absent. Tap to clear."
                               aria-label={`Absent for ${row.name} in ${subject.name}. Activate to clear.`}
                               onClick={() => patch(row.id, subject.id, { missed: false })}
                               onKeyDown={(event) => onFieldKeyDown(event, row.id, subject.id)}
@@ -878,17 +1062,37 @@ export function MarksheetDesk({
                             value={entry.score}
                             placeholder="-"
                             aria-label={`Mark for ${row.name} in ${subject.name}, out of ${paper.maxScore}`}
-                            title={`Out of ${paper.maxScore}. Press M to mark absent.`}
+                            aria-invalid={mark.invalid || undefined}
+                            title={mark.invalid ? `Above the maximum of ${paper.maxScore}. Check this mark.` : `Out of ${paper.maxScore}. Press M to mark absent.`}
                             onChange={(event) => {
-                              const raw = event.target.value.replace(/[^\d.]/g, "");
-                              const parts = raw.split(".");
-                              const clean = parts.length > 1 ? `${parts[0]}.${parts.slice(1).join("").slice(0, 2)}` : parts[0];
+                              const clean = cleanScore(event.target.value);
                               patch(row.id, subject.id, { score: clean, missed: false });
+                              const max = Number(paper.maxScore);
+                              if (autoAdvance && clean && !clean.includes(".") && max > 0 && Number(clean) * 10 > max) {
+                                step(event.currentTarget, 1, 0);
+                              }
                             }}
                             onKeyDown={(event) => onFieldKeyDown(event, row.id, subject.id)}
+                            onPaste={onFieldPaste}
                             onFocus={(event) => event.currentTarget.select()}
                           />
                         )}
+                        {!entry.missed && !nursery ? (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            className="msh-abs-tap"
+                            aria-label={`Mark ${row.name} absent in ${subject.name}`}
+                            onClick={() => patch(row.id, subject.id, { missed: true, score: "", bandId: "" })}
+                          >
+                            Abs
+                          </button>
+                        ) : null}
+                        {mark.invalid ? (
+                          <small className="msh-over" role="alert">
+                            Max {paper.maxScore}
+                          </small>
+                        ) : null}
                         <SkillCodes labels={mark.skills} />
                       </td>
                     );
@@ -899,7 +1103,22 @@ export function MarksheetDesk({
               ))}
               {visibleCount ? null : (
                 <tr>
-                  <td className="msh-empty" colSpan={columns}>{search.trim() ? "No pupil matches that search." : "Every pupil in this view has a mark."}</td>
+                  <td className="msh-empty" colSpan={columns}>
+                    <i className={`fa-solid ${search.trim() ? "fa-magnifying-glass" : "fa-circle-check"}`} aria-hidden="true" />
+                    <span>{search.trim() ? `No pupil matches “${search.trim()}”.` : "Every pupil in this view has a mark."}</span>
+                    {search.trim() || gapsOnly ? (
+                      <button
+                        type="button"
+                        className="msh-ghost"
+                        onClick={() => {
+                          setSearch("");
+                          setGapsOnly(false);
+                        }}
+                      >
+                        {search.trim() ? "Clear search" : "Show every pupil"}
+                      </button>
+                    ) : null}
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -949,12 +1168,13 @@ export function MarksheetDesk({
                 ? `${nf(gapCount)} ${gapCount === 1 ? "pupil is" : "pupils are"} still missing a mark.`
                 : "Every pupil has a mark in every subject."}
             {confirmUnlock ? "" : nursery ? " Averages use the band midpoints." : " Averages are weighted."}
+            {invalidCount ? ` ${nf(invalidCount)} ${invalidCount === 1 ? "mark is" : "marks are"} above the maximum.` : ""}
             {dirty ? " Save before approving." : ""}
           </p>
           {office || editable ? (
             <div>
               {editable ? (
-                <button className={dirty ? "msh-go" : "msh-ghost"} type="submit" name="intent" value="save" disabled={!dirty || exporting}>
+                <button ref={saveButtonRef} className={dirty ? "msh-go" : "msh-ghost"} type="submit" name="intent" value="save" disabled={!dirty || exporting}>
                   Save marks
                 </button>
               ) : null}
