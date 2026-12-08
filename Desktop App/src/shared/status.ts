@@ -10,6 +10,10 @@ export type SyncStatus = {
   hydrateDone: number;
   hydrateTotal: number;
   phase: SyncPhase;
+  /** This PC is a shared RDP host with one machine-wide offline cache. */
+  sharedHostEnabled?: boolean;
+  /** Electron attached to keep-warm Next/proxy without owning them. */
+  attachedOnly?: boolean;
 };
 
 export type BootPhase =
@@ -37,6 +41,8 @@ export const EMPTY_SYNC: SyncStatus = {
   hydrateDone: 0,
   hydrateTotal: 0,
   phase: "idle",
+  sharedHostEnabled: false,
+  attachedOnly: false,
 };
 
 export function syncPhaseOf(s: Pick<SyncStatus, "online" | "flushing" | "hydrating">): SyncPhase {

@@ -24,6 +24,17 @@ import {
   startNext,
   type NextHandle,
 } from "./next-host";
+import { ensureSharedProxyDaemon } from "./proxy-daemon";
+import {
+  fetchProxyStatus,
+  flushProxyRemote,
+  isProxyHealthy,
+} from "./proxy-remote";
+import {
+  isSharedHostEnabled,
+  setSharedHostEnabled,
+  sharedProxyDbPath,
+} from "./shared-host";
 import { freePortIfNeeded } from "./ports-win";
 import { splashHtml } from "./splash-html";
 import { createDeskWindow, createSplashWindow, safeDownloadName, saveFilters } from "./windows";
@@ -32,12 +43,15 @@ let splash: BrowserWindow | null = null;
 let desk: BrowserWindow | null = null;
 let proxy: ProxyHandle | null = null;
 let nextHandle: NextHandle | null = null;
+/** True when this Electron session attached to an already-running Next/proxy (shared host). */
+let attachedOnly = false;
 let syncStatus: SyncStatus = { ...EMPTY_SYNC };
 let bootStatus: BootStatus = { phase: "starting", message: "Starting…", progress: 2 };
 let shuttingDown = false;
 let bootProgressFloor = 0;
 let desktopEnvRef: DesktopEnv | null = null;
 let nextWatchdog: ReturnType<typeof setInterval> | null = null;
+let attachSyncPoll: ReturnType<typeof setInterval> | null = null;
 let nextRecovering = false;
 /** Grace window after a Next start/restart - avoid killing a host that is still booting. */
 let nextGraceUntil = 0;
@@ -155,10 +169,107 @@ function emitBoot(next: BootStatus) {
   }
 }
 
+function withHostFields(next: SyncStatus): SyncStatus {
+  return {
+    ...next,
+    sharedHostEnabled: isSharedHostEnabled(),
+    attachedOnly,
+  };
+}
+
 function emitSync(next: SyncStatus) {
-  syncStatus = next;
+  syncStatus = withHostFields(next);
   splash?.webContents.send("sync:status", syncStatus);
   desk?.webContents.send("sync:status", syncStatus);
+}
+
+function stopAttachSyncPoll() {
+  if (attachSyncPoll) {
+    clearInterval(attachSyncPoll);
+    attachSyncPoll = null;
+  }
+}
+
+function startAttachSyncPoll() {
+  stopAttachSyncPoll();
+  attachSyncPoll = setInterval(() => {
+    if (shuttingDown) return;
+    void fetchProxyStatus().then((status) => emitSync(status));
+  }, 2_000);
+}
+
+async function applySharedHostSetting(enabled: boolean) {
+  const was = isSharedHostEnabled();
+  setSharedHostEnabled(enabled);
+  emitSync(proxy?.getStatus() ?? syncStatus);
+  buildAppMenu();
+  if (was === enabled) return;
+  void dialog.showMessageBox({
+    type: "info",
+    title: "Shared host PC",
+    message: enabled ? "Shared host mode is on" : "Shared host mode is off",
+    detail: enabled
+      ? "RDP users on this PC will share one offline cache. Restart Staff Desktop (or sign in again after the first session starts the services) so later sessions can attach."
+      : "This Windows user will use a private offline cache on the next full start of Staff Desktop.",
+  });
+}
+
+function buildAppMenu() {
+  const sharedOn = isSharedHostEnabled();
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: "File",
+      submenu: [
+        {
+          label: "Reload desks",
+          accelerator: "CmdOrCtrl+R",
+          click: () => {
+            if (desk && !desk.isDestroyed()) desk.reload();
+          },
+        },
+        { type: "separator" },
+        { role: "quit", label: "Quit" },
+      ],
+    },
+    {
+      label: "Network",
+      submenu: [
+        {
+          label: "Shared host PC",
+          type: "checkbox",
+          checked: sharedOn,
+          click: (item) => {
+            void applySharedHostSetting(item.checked);
+          },
+        },
+      ],
+    },
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" },
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function emitTableChange(userId: string, table: string) {
@@ -453,14 +564,62 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
+async function bootAttach(env: DesktopEnv, bootStarted: number) {
+  attachedOnly = true;
+  proxy = null;
+  if (!nextHandle) {
+    nextHandle = {
+      reused: true,
+      close: async () => {
+        /* Shared services stay up for other RDP sessions. */
+      },
+    };
+  }
+  emitBoot({ phase: "warmup", message: "Joining shared desks…", progress: 88 });
+  emitSync(await fetchProxyStatus());
+  startAttachSyncPoll();
+
+  const deskWin = desk && !desk.isDestroyed() ? desk : await createDeskWindow();
+  desk = deskWin;
+  nextGraceUntil = Date.now() + (nextHandle.reused ? 8_000 : 25_000);
+  nextHttpFailStreak = 0;
+
+  await openDeskGate(desk, env, { coldNext: !nextHandle.reused });
+  console.log(`[desktop] boot ${Date.now() - bootStarted}ms (shared host attach)`);
+  emitSync(await fetchProxyStatus());
+  revealDesk();
+  startNextWatchdog();
+}
+
 async function boot() {
   const bootStarted = Date.now();
+  attachedOnly = false;
+  stopAttachSyncPoll();
   emitBoot({ phase: "starting", message: "Starting…", progress: 4 });
   const env = loadDesktopEnv();
   desktopEnvRef = env;
   emitBoot({ phase: "proxy", message: "Connecting…", progress: 12 });
 
-  const dbPath = join(app.getPath("userData"), "kja-proxy.sqlite");
+  const sharedHost = isSharedHostEnabled();
+  const dbPath = sharedHost
+    ? sharedProxyDbPath()
+    : join(app.getPath("userData"), "kja-proxy.sqlite");
+
+  // Shared host: detached proxy + keep-warm Next; every Electron session attaches for sync UI.
+  if (sharedHost) {
+    emitBoot({ phase: "proxy", message: "Starting shared cache…", progress: 20 });
+    await ensureSharedProxyDaemon(env, dbPath);
+    emitBoot({ phase: "next", message: "Loading offices…", progress: 40 });
+    const nextWarm = await isNextHealthy();
+    nextHandle = nextWarm
+      ? await startNext(env, { portReady: true, keepWarm: true })
+      : await freePortIfNeeded(NEXT_PORT).then(() =>
+          startNext(env, { portReady: true, keepWarm: true }),
+        );
+    await bootAttach(env, bootStarted);
+    return;
+  }
+
   const nextWarm = await isNextHealthy();
 
   if (nextWarm) {
@@ -539,6 +698,7 @@ async function boot() {
 
     const lastUser = proxy?.store.getMeta("last_user_id");
     if (lastUser && proxy) {
+      // Reuse warm SQLite on reopen - hydrateUser no-ops when cache is fresh.
       void proxy.hydrateUser(lastUser).catch((e) => console.warn("[boot] hydrate failed", e));
     }
 
@@ -548,6 +708,7 @@ async function boot() {
       `[desktop] boot ${Date.now() - bootStarted}ms` +
         (next.reused ? " (warm next)" : " (cold next)"),
     );
+    emitSync(proxy?.getStatus() ?? syncStatus);
     revealDesk();
     startNextWatchdog();
   } finally {
@@ -559,19 +720,37 @@ app.whenReady().then(async () => {
   if (process.platform === "win32") {
     app.setAppUserModelId("ug.kja.desktop");
   }
-  Menu.setApplicationMenu(null);
+  buildAppMenu();
 
   ipcMain.handle("boot:get", () => bootStatus);
   ipcMain.handle("boot:retry", async () => {
     await runBoot();
     return bootStatus.phase !== "error";
   });
-  ipcMain.handle("sync:get", () => syncStatus);
+  ipcMain.handle("sync:get", async () => {
+    if (attachedOnly || (!proxy && isSharedHostEnabled())) {
+      emitSync(await fetchProxyStatus());
+    }
+    return withHostFields(syncStatus);
+  });
   ipcMain.handle("sync:flush", async () => {
-    await proxy?.flush();
-    return syncStatus;
+    if (proxy) {
+      await proxy.flush();
+      return withHostFields(syncStatus);
+    }
+    const status = await flushProxyRemote();
+    emitSync(status);
+    return withHostFields(status);
   });
   ipcMain.handle("sync:online", () => net.isOnline());
+  ipcMain.handle("shared-host:get", () => ({
+    enabled: isSharedHostEnabled(),
+    attachedOnly,
+  }));
+  ipcMain.handle("shared-host:set", async (_event, enabled: boolean) => {
+    await applySharedHostSetting(Boolean(enabled));
+    return { enabled: isSharedHostEnabled(), attachedOnly };
+  });
   // Blob/fetch downloads from the desks - Save dialog then write bytes to disk.
   ipcMain.handle(
     "download:save",
@@ -629,7 +808,13 @@ async function shutdown() {
     clearInterval(nextWatchdog);
     nextWatchdog = null;
   }
+  stopAttachSyncPoll();
   nextHandle = null;
+  // Shared host: leave Next + proxy warm for other RDP sessions / the next login.
+  if (attachedOnly || isSharedHostEnabled()) {
+    proxy = null;
+    return;
+  }
   try {
     await proxy?.close();
   } catch {

@@ -35,6 +35,7 @@ export function StreamReportBar({
   postAction = postReports,
   showPost = true,
   showRemarkTools = true,
+  showPrepare = true,
   pdfHref,
 }: {
   termId: string;
@@ -57,6 +58,8 @@ export function StreamReportBar({
   showPost?: boolean;
   /** Regenerate comments / return to draft / cancel preparation. */
   showRemarkTools?: boolean;
+  /** Hide Generate when the desk is view-only (admissions Report cards). */
+  showPrepare?: boolean;
   pdfHref?: string;
 }) {
   const pdf =
@@ -65,18 +68,20 @@ export function StreamReportBar({
 
   return (
     <div className={className}>
-      <GenerateReportsDialog
-        termId={termId}
-        classCode={classCode}
-        stream={stream}
-        campus={campus}
-        sittings={sittings}
-        savedDefault={savedDefault}
-        canSaveDefault={canSaveDefault}
-        onDefaultChange={onDefaultChange}
-        defaultTitle={reportTitle || undefined}
-        prepareAction={prepareAction}
-      />
+      {showPrepare ? (
+        <GenerateReportsDialog
+          termId={termId}
+          classCode={classCode}
+          stream={stream}
+          campus={campus}
+          sittings={sittings}
+          savedDefault={savedDefault}
+          canSaveDefault={canSaveDefault}
+          onDefaultChange={onDefaultChange}
+          defaultTitle={reportTitle || undefined}
+          prepareAction={prepareAction}
+        />
+      ) : null}
       {showRemarkTools && drafts ? (
         <DeskForm action={regenerateAction}>
           <input type="hidden" name="term_id" value={termId} />

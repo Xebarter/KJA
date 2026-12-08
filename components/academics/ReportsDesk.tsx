@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { prepareAdmissionsNurseryReports } from "@/app/admissions_office/(office)/report-cards/actions";
 import {
   cancelTeacherReportPreparation,
   generateTeacherClassComments,
@@ -35,7 +34,8 @@ export type ReportCardRow = {
 };
 
 type Selection = { code: string; stream: string; campus: string };
-type DeskMode = "office" | "class" | "admissions";
+type DeskMode = "office" | "class" | "admissions" | "viewer";
+type TermChoice = { id: string; label: string };
 
 const nf = (value: number) => value.toLocaleString("en-GB");
 
@@ -67,10 +67,26 @@ function sexLabel(sex: string | null) {
   return "";
 }
 
-function classHref(basePath: string, code: string, stream: string, campus: string, filterCampus?: string | null) {
+function classHref(
+  basePath: string,
+  code: string,
+  stream: string,
+  campus: string,
+  filterCampus?: string | null,
+  termId?: string | null,
+) {
   const params = new URLSearchParams({ class: code, stream: streamQuery(stream), classCampus: campus });
   if (filterCampus) params.set("campus", filterCampus);
+  if (termId) params.set("term", termId);
   return `${basePath}?${params.toString()}`;
+}
+
+function homeHrefFor(basePath: string, filterCampus?: string | null, termId?: string | null) {
+  const params = new URLSearchParams();
+  if (filterCampus) params.set("campus", filterCampus);
+  if (termId) params.set("term", termId);
+  const query = params.toString();
+  return query ? `${basePath}?${query}` : basePath;
 }
 
 function selectionFromUrl(groups: ClassGroup<RollPupil>[]): Selection | null {
@@ -100,6 +116,7 @@ function sameSelection(a: Selection | null, b: Selection | null) {
 export function ReportsDesk({
   termLabel,
   termId,
+  terms = [],
   groups,
   cards,
   sittingsByClass,
@@ -111,6 +128,8 @@ export function ReportsDesk({
 }: {
   termLabel: string | null;
   termId: string | null;
+  /** When set (admissions viewer), the header shows a term picker. */
+  terms?: TermChoice[];
   groups: ClassGroup<RollPupil>[];
   cards: ReportCardRow[];
   sittingsByClass: Record<string, ReportSitting[]>;
@@ -123,7 +142,9 @@ export function ReportsDesk({
   const router = useRouter();
   const classMode = mode === "class";
   const admissionsMode = mode === "admissions";
+  const viewerMode = mode === "viewer";
   const canBatch = mode === "office" && Boolean(selectedCampus);
+  const linkCards = !admissionsMode || viewerMode;
   const [selection, setSelection] = useState<Selection | null>(null);
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
   const [batchOpen, setBatchOpen] = useState(false);
@@ -157,16 +178,22 @@ export function ReportsDesk({
     (next: Selection | null, historyMode: "push" | "replace" = "push") => {
       setSelection(next);
       const url = next
-        ? classHref(basePath, next.code, next.stream, next.campus, selectedCampus)
-        : selectedCampus
-          ? `${basePath}?campus=${encodeURIComponent(selectedCampus)}`
-          : basePath;
+        ? classHref(basePath, next.code, next.stream, next.campus, selectedCampus, termId)
+        : homeHrefFor(basePath, selectedCampus, termId);
       if (`${window.location.pathname}${window.location.search}` === url) return;
       if (historyMode === "replace") window.history.replaceState(null, "", url);
       else window.history.pushState(null, "", url);
     },
-    [basePath, selectedCampus],
+    [basePath, selectedCampus, termId],
   );
+
+  function changeTerm(nextTermId: string) {
+    const params = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+    if (nextTermId) params.set("term", nextTermId);
+    else params.delete("term");
+    const query = params.toString();
+    router.push(query ? `${basePath}?${query}` : basePath);
+  }
 
   useEffect(() => {
     const onPop = () => {
@@ -246,18 +273,24 @@ export function ReportsDesk({
     });
   };
 
-  const homeHref = selectedCampus ? `${basePath}?campus=${encodeURIComponent(selectedCampus)}` : basePath;
+  const homeHref = homeHrefFor(basePath, selectedCampus, termId);
+  const deskKicker = viewerMode ? "Admissions" : admissionsMode ? "Nursery" : classMode ? "My class" : "Assessment";
+  const deskTitle = selected
+    ? classLabel(selected.code, selected.stream, selected.campus)
+    : viewerMode || !admissionsMode
+      ? "Report cards"
+      : "Nursery report cards";
 
   if (!termId || !termLabel) {
     return (
       <div className="app-page ofc-page rpt-page">
         <PageHeader
-          kicker={admissionsMode ? "Nursery" : classMode ? "My class" : "Assessment"}
-          icon={admissionsMode ? "fa-seedling" : "fa-file-lines"}
-          title={admissionsMode ? "Nursery report cards" : "Report cards"}
-          description="Report cards need a current term."
+          kicker={deskKicker}
+          icon="fa-file-lines"
+          title="Report cards"
+          description="Report cards need a term."
         />
-        <Empty title="No current term" />
+        <Empty title="No term available" />
       </div>
     );
   }
@@ -265,44 +298,67 @@ export function ReportsDesk({
   return (
     <div className="app-page ofc-page rpt-page">
       <PageHeader
-        kicker={admissionsMode ? "Nursery" : classMode ? "My class" : "Assessment"}
-        icon={admissionsMode ? "fa-seedling" : "fa-file-lines"}
-        title={selected ? classLabel(selected.code, selected.stream, selected.campus) : admissionsMode ? "Nursery report cards" : "Report cards"}
+        kicker={deskKicker}
+        icon="fa-file-lines"
+        title={deskTitle}
         description={
           selected
-            ? admissionsMode
+            ? viewerMode
+              ? <>{termLabel} · <strong>{nf(selected.pupils.length)}</strong> on roll · open a card or download the PDF.</>
+              : admissionsMode
               ? <>{termLabel} · developmental report cards · <strong>{nf(selected.pupils.length)}</strong> on roll.</>
               : <>{termLabel} · <strong>{nf(selected.pupils.length)}</strong> on this report.</>
-            : draftTotal
+            : draftTotal && !viewerMode
               ? <>{termLabel}. <strong>{nf(draftTotal)}</strong> {draftTotal === 1 ? "report card is" : "report cards are"} still in draft.</>
-              : admissionsMode
+              : viewerMode
+                ? <>{termLabel}. Browse Primary and Nursery cards academics have prepared, then download PDFs.</>
+                : admissionsMode
                 ? <>{termLabel}. Generate nursery developmental cards and download PDFs. Academics posts them for parents.</>
                 : classMode
                 ? <>{termLabel}. Open a stream to review cards and add your remark.</>
                 : <>{termLabel}. Generate a class, preview every card, then post it for parents.</>
         }
         actions={
-          selected ? (
-            <a
-              className="admin-hero-btn"
-              href={homeHref}
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                event.preventDefault();
-                selectClass(null);
-              }}
-            >
-              <i className="fa-solid fa-table-cells" aria-hidden="true" /> All classes
-            </a>
-          ) : null
+          <>
+            {viewerMode && terms.length > 1 ? (
+              <label className="rpt-term-pick">
+                <span className="rpt-sr">Term</span>
+                <select
+                  value={termId}
+                  aria-label="Term"
+                  onChange={(event) => changeTerm(event.target.value)}
+                >
+                  {terms.map((term) => (
+                    <option key={term.id} value={term.id}>
+                      {term.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {selected ? (
+              <a
+                className="admin-hero-btn"
+                href={homeHref}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                  event.preventDefault();
+                  selectClass(null);
+                }}
+              >
+                <i className="fa-solid fa-table-cells" aria-hidden="true" /> All classes
+              </a>
+            ) : null}
+          </>
         }
       />
       <CampusFilter
         options={campusOptions}
         selected={selectedCampus}
         basePath={basePath}
+        query={termId && viewerMode ? { term: termId } : {}}
       />
-      {!selected && draftTotal ? (
+      {!selected && draftTotal && !viewerMode ? (
         <section className="rpt-alert" aria-label="Draft report cards">
           <div className="rpt-alert-head">
             <span aria-hidden="true"><i className="fa-solid fa-file-lines" /></span>
@@ -316,7 +372,7 @@ export function ReportsDesk({
               {waiting.map(({ group, drafts: count }) => (
                 <li key={`${group.campus}-${group.code}-${group.stream}`}>
                   <a
-                    href={classHref(basePath, group.code, group.stream, group.campus, selectedCampus)}
+                    href={classHref(basePath, group.code, group.stream, group.campus, selectedCampus, termId)}
                     onClick={(event) => {
                       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                       event.preventDefault();
@@ -409,7 +465,7 @@ export function ReportsDesk({
                       const link = (
                         <a
                           className={`${on ? "is-on" : ""}${open ? " is-draft" : ""}`}
-                          href={classHref(basePath, group.code, group.stream, group.campus, selectedCampus)}
+                          href={classHref(basePath, group.code, group.stream, group.campus, selectedCampus, termId)}
                           aria-current={on ? "page" : undefined}
                           onClick={(event) => {
                             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -483,7 +539,9 @@ export function ReportsDesk({
                 <h2>{selected ? classLabel(selected.code, selected.stream, selected.campus) : "Choose a class"}</h2>
                 <p>
                   {selected
-                    ? admissionsMode
+                    ? viewerMode
+                      ? "Open a learner’s card or download the class PDF. Academics prepares and posts these cards."
+                      : admissionsMode
                       ? "Pick a locked developmental sitting, generate the cards, then download the PDF."
                       : selected.section === "nursery"
                       ? classMode
@@ -511,12 +569,19 @@ export function ReportsDesk({
                 canSaveDefault={mode === "office"}
                 onDefaultChange={handleDefaultChange}
                 reportTitle={selectedCards.find((card) => card.report_title)?.report_title}
-                {...(admissionsMode
+                {...(viewerMode
                   ? {
+                      showPrepare: false,
                       showPost: false,
                       showRemarkTools: false,
-                      prepareAction: prepareAdmissionsNurseryReports,
-                      pdfHref: `${OFFICE_BASE}/report-cards/pdf?class=${encodeURIComponent(selected.code)}&stream=${encodeURIComponent(streamQuery(selected.stream))}&campus=${encodeURIComponent(selected.campus)}`,
+                      pdfHref: `${OFFICE_BASE}/reportcards/pdf?class=${encodeURIComponent(selected.code)}&stream=${encodeURIComponent(streamQuery(selected.stream))}&campus=${encodeURIComponent(selected.campus)}&term=${encodeURIComponent(termId)}`,
+                    }
+                  : admissionsMode
+                  ? {
+                      showPrepare: false,
+                      showPost: false,
+                      showRemarkTools: false,
+                      pdfHref: `${OFFICE_BASE}/reportcards/pdf?class=${encodeURIComponent(selected.code)}&stream=${encodeURIComponent(streamQuery(selected.stream))}&campus=${encodeURIComponent(selected.campus)}&term=${encodeURIComponent(termId)}`,
                     }
                   : classMode
                     ? {
@@ -541,7 +606,7 @@ export function ReportsDesk({
                       <li key={pupil.id} className={card ? `is-${card.status}` : ""}>
                         <StudentFace id={pupil.id} name={pupil.full_name} photoPath={pupil.photo_path} className="rpt-face" />
                         <span className="rpt-who">
-                          {card && !admissionsMode ? (
+                          {card && linkCards ? (
                             <Link href={`${basePath}/${card.id}`}>{pupil.full_name}</Link>
                           ) : (
                             <strong>{pupil.full_name}</strong>

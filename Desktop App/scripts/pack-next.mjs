@@ -104,6 +104,8 @@ const result = spawnSync("npm", ["run", "build"], {
     KJA_DESKTOP_PACK: "1",
     // Client + server must share the loopback proxy URL in the packaged app.
     KJA_UPSTREAM_SUPABASE_URL: upstream,
+    // LAN browsers read this when the page is not served from 127.0.0.1.
+    NEXT_PUBLIC_KJA_UPSTREAM_SUPABASE_URL: upstream,
     NEXT_PUBLIC_SUPABASE_URL: PROXY_URL,
   },
   stdio: "inherit",

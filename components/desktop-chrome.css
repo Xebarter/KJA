@@ -148,6 +148,26 @@ html.kja-is-desktop .kja-admin .admin-topbar-brand strong {
   app-region: no-drag;
 }
 
+.kja-desktop-shared {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 1.7rem;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 163, 27, 0.35);
+  background: rgba(253, 163, 27, 0.12);
+  color: #f7d9a0;
+  font-size: 0.68rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.kja-desktop-shared i {
+  font-size: 0.68rem;
+}
+
 .kja-desktop-presence {
   display: inline-flex;
   align-items: center;

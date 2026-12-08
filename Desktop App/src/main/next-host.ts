@@ -154,6 +154,7 @@ function desktopEnv(env: DesktopEnv): NodeJS.ProcessEnv {
     NEXT_TELEMETRY_DISABLED: "1",
     KJA_DESKTOP: "1",
     KJA_UPSTREAM_SUPABASE_URL: env.upstreamSupabaseUrl,
+    NEXT_PUBLIC_KJA_UPSTREAM_SUPABASE_URL: env.upstreamSupabaseUrl,
     NEXT_PUBLIC_SUPABASE_URL: PROXY_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: env.anonKey,
     SUPABASE_SERVICE_ROLE_KEY: env.serviceRoleKey || process.env.SUPABASE_SERVICE_ROLE_KEY || "",

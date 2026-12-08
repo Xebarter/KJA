@@ -28,6 +28,15 @@ export const BOOT_REPLAY_CAP = 320;
 export const HYDRATE_CONCURRENCY = 4;
 
 /**
+ * Skip the full boot/login hydrate (and its sync banner) when this user was
+ * warmed within this window and already has cached desk rows.
+ */
+export const HYDRATE_REUSE_MS = 12 * 60 * 60 * 1000;
+
+/** Minimum http_cache rows before we treat the desk cache as warm enough to skip. */
+export const HYDRATE_WARM_MIN_ROWS = 24;
+
+/**
  * Critical PostgREST paths warmed first (with the user JWT) so desks can work offline
  * for a long time after a signed-in session. Keep selects modest; deep pages still
  * fill from DeskWarmup + browsing into get_log.

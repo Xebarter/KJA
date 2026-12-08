@@ -60,6 +60,20 @@ npm run dev
 - Collaborative Applications / admission-payments prefer live Supabase while online, and still keep a last snapshot for offline reading.
 - Public-site links open in the system browser. Only `127.0.0.1:47322` stays in the desk window.
 
+## Shared host PC (RDP) vs independent installs
+
+**Independent PC** (default): install Staff Desktop on a strong machine. That PC keeps its own offline cache under the Windows user `AppData` folder. Works offline alone.
+
+**Shared host PC** (weak client terminals): install once on a capable host. Enable **Network → Shared host PC** (or set `KJA_DESKTOP_SHARED_HOST=1`). Concurrent staff use MSTSC into that host (or a desktop shortcut to Staff Desktop on the host) and each signs in with their own account.
+
+- One machine-wide offline cache: `C:\ProgramData\KJA Staff Desktop\kja-proxy.sqlite`
+- One keep-warm Next (`127.0.0.1:47322`) and one detached proxy (`127.0.0.1:47321`) shared by every RDP session
+- Quitting one Electron window does **not** stop the shared proxy/Next for other users
+- No extra firewall ports — everything stays on loopback on the host
+- Keep the host powered; put a Staff Desktop shortcut on each RDP user’s desktop
+
+Stronger PCs on the network should keep a normal independent install (shared host off) so they are not tied to the host PC.
+
 ## Packaging notes
 
 1. `npm run pack` builds the website with `KJA_DESKTOP=1` and `KJA_DESKTOP_PACK=1` (`distDir: .next-desktop`, `output: 'standalone'`, router `staleTimes.dynamic` ≈ 1 hour).

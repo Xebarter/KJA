@@ -14,6 +14,8 @@ type SyncStatus = {
   hydrateDone?: number;
   hydrateTotal?: number;
   phase?: "idle" | "hydrating" | "flushing" | "offline";
+  sharedHostEnabled?: boolean;
+  attachedOnly?: boolean;
 };
 
 function desktopBridge() {
@@ -40,6 +42,7 @@ export function DesktopChrome({
 }) {
   const [active, setActive] = useState(false);
   const [online, setOnline] = useState(true);
+  const [sharedHost, setSharedHost] = useState(false);
 
   useEffect(() => {
     if (!isDesktopClient()) return;
@@ -47,8 +50,12 @@ export function DesktopChrome({
     document.documentElement.classList.add("kja-is-desktop");
     const api = desktopBridge();
     if (!api) return;
-    void api.getSyncStatus().then((s) => setOnline(s.online));
-    return api.onSyncStatus((s) => setOnline(s.online));
+    const apply = (s: SyncStatus) => {
+      setOnline(s.online);
+      setSharedHost(Boolean(s.sharedHostEnabled));
+    };
+    void api.getSyncStatus().then(apply);
+    return api.onSyncStatus(apply);
   }, []);
 
   if (!active) return null;
@@ -66,6 +73,12 @@ export function DesktopChrome({
           </span>
         </div>
         <div className="kja-desktop-titlebar-meta" aria-live="polite">
+          {sharedHost ? (
+            <span className="kja-desktop-shared" title="This PC shares one offline cache for RDP users">
+              <i className="fa-solid fa-server" aria-hidden="true" />
+              Shared host
+            </span>
+          ) : null}
           <span className={`kja-desktop-presence${online ? " is-on" : " is-off"}`}>
             <i className={`fa-solid ${online ? "fa-wifi" : "fa-cloud-slash"}`} aria-hidden="true" />
             {online ? "Online" : "Offline"}

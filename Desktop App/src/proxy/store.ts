@@ -336,6 +336,19 @@ export class ProxyStore {
     return urls;
   }
 
+  /** How many REST responses are already cached for this signed-in user. */
+  cacheRowCount(userId: string): number {
+    const stmt = this.db.prepare(`SELECT COUNT(*) AS c FROM http_cache WHERE user_id = ?`);
+    stmt.bind([userId]);
+    if (!stmt.step()) {
+      stmt.free();
+      return 0;
+    }
+    const row = stmt.getAsObject() as { c: number };
+    stmt.free();
+    return Number(row.c) || 0;
+  }
+
   putAuthUser(userId: string, accessExp: number, body: string, headers: string) {
     this.db.run(
       `INSERT INTO auth_user (user_id, access_exp, body, headers, fetched_at)

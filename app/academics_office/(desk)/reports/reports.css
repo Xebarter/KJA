@@ -2171,3 +2171,33 @@ a.rpt-btn { display: inline-flex; align-items: center; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   .rpt-roll li, .rpt-directory a, .rpt-remark input { transition: none; }
 }
+
+/* Admissions report cards: term picker in the hero actions */
+.rpt-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.rpt-term-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.rpt-term-pick select {
+  height: 2.2rem;
+  padding: 0 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.rpt-term-pick select option { color: #19232b; }

@@ -322,6 +322,8 @@ export async function loadGrants(supabase: SupabaseClient, userId: string, role:
                 if (dashboard === "clubs" && id === "sessions") return "timetable";
                 // Clubs Receipts renamed to Accounts.
                 if (dashboard === "clubs" && id === "receipts") return "accounts";
+                // Admissions Nursery report cards → Report cards viewer.
+                if (dashboard === "admissions" && id === "report-cards") return "reportcards";
                 return id;
               })
               .filter(Boolean),

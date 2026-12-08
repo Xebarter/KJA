@@ -7,6 +7,8 @@ import {
   CACHE_FRESH_MS,
   CRITICAL_HYDRATE_PATHS,
   HYDRATE_CONCURRENCY,
+  HYDRATE_REUSE_MS,
+  HYDRATE_WARM_MIN_ROWS,
   LIVE_REST_TABLES,
   MAX_CACHE_BYTES,
   NEXT_PORT,
@@ -54,10 +56,14 @@ export type ProxyHandle = {
   getStatus: () => SyncStatus;
   setOnline: (online: boolean) => void;
   /** Warm critical + recent GETs with the user's JWT (never anon). */
-  hydrateUser: (userId: string) => Promise<number>;
+  hydrateUser: (userId: string, opts?: { force?: boolean }) => Promise<number>;
   /** @deprecated Use hydrateUser */
   replayGets: (userId: string) => Promise<number>;
 };
+
+function hydrateMetaKey(userId: string) {
+  return `last_hydrate_at:${userId}`;
+}
 
 function bearerToken(authorization: string | undefined | null): string | null {
   if (!authorization) return null;
@@ -300,12 +306,34 @@ export async function startProxy(config: ProxyConfig): Promise<ProxyHandle> {
     }
   };
 
-  const hydrateUser = async (userId: string): Promise<number> => {
+  const cacheIsWarm = (userId: string) => {
+    const cachedRows = store.cacheRowCount(userId);
+    if (cachedRows < HYDRATE_WARM_MIN_ROWS) return false;
+    const raw = store.getMeta(hydrateMetaKey(userId));
+    const lastAt = raw ? Number(raw) : 0;
+    if (!Number.isFinite(lastAt) || lastAt <= 0) return false;
+    return Date.now() - lastAt < HYDRATE_REUSE_MS;
+  };
+
+  const hydrateUser = async (userId: string, opts?: { force?: boolean }): Promise<number> => {
     if (!online || !userId) return 0;
     const token = readAccessToken(userId);
     if (!token) {
       // Without a user JWT we must not replay - anon responses poison the user cache.
       console.warn("[proxy] hydrate skipped: no access token for", userId);
+      return 0;
+    }
+
+    // Reopen should be instant: serve the existing SQLite cache. Individual GETs
+    // still refresh via stale-while-revalidate; do not replay hundreds of URLs.
+    if (!opts?.force && cacheIsWarm(userId)) {
+      console.log("[proxy] hydrate skipped: cache still warm for", userId);
+      return 0;
+    }
+    // Installs from before last_hydrate_at tracking: if the cache is already full, stamp it warm.
+    if (!opts?.force && store.cacheRowCount(userId) >= HYDRATE_WARM_MIN_ROWS * 2) {
+      store.setMeta(hydrateMetaKey(userId), String(Date.now()));
+      console.log("[proxy] hydrate skipped: legacy warm cache for", userId);
       return 0;
     }
 
@@ -377,6 +405,9 @@ export async function startProxy(config: ProxyConfig): Promise<ProxyHandle> {
 
     if (gen === hydrateGeneration) {
       hydrating = false;
+      if (warmed > 0 || store.cacheRowCount(userId) >= HYDRATE_WARM_MIN_ROWS) {
+        store.setMeta(hydrateMetaKey(userId), String(Date.now()));
+      }
       // Keep totals so the UI can show 100% briefly before idle.
       emit();
       setTimeout(() => {
@@ -476,6 +507,7 @@ export async function startProxy(config: ProxyConfig): Promise<ProxyHandle> {
               rememberAccessToken(uid, token);
               // Defer hydrate slightly so the first Teacher desk RSC (roll pages)
               // is not racing a full cache warm-up - that race caused "fetch failed".
+              // Skip the banner when this user already has a warm local cache.
               void (async () => {
                 await new Promise<void>((resolve) => setTimeout(resolve, 1_200));
                 await hydrateUser(uid).catch((e) => console.warn("[proxy] post-login hydrate failed", e));
