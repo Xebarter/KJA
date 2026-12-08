@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { DateField } from "@/components/ui/DateField";
-import { PageHeader } from "@/components/admin/PageHeader";
 import { ActionForm } from "@/components/store/ActionForm";
 import { PurchaseLines } from "@/components/store/PurchaseLines";
 import { createPurchase } from "@/app/store/(desk)/actions";
@@ -14,6 +13,17 @@ function weekAgoFrom(today: string) {
   const date = new Date(`${today}T12:00:00+03:00`);
   date.setDate(date.getDate() - 7);
   return date.toISOString().slice(0, 10);
+}
+
+function dayLabel(iso: string) {
+  const stamp = String(iso || "").slice(0, 10);
+  if (!stamp) return "-";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Kampala",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(`${stamp}T12:00:00+03:00`));
 }
 
 export default async function StorePurchasesPage({
@@ -58,25 +68,53 @@ export default async function StorePurchasesPage({
     return sum + lines.reduce((inner, line) => inner + Number(line.qty) * Number(line.unit_cost), 0);
   }, 0);
   const awaiting = requisitions || [];
+  const supplierCount = (suppliers || []).length;
+
+  const shortcuts = [
+    {
+      href: "#grn-form",
+      icon: "fa-plus",
+      label: "Post a GRN",
+      detail: "Receive stock from a delivery",
+      external: false,
+    },
+    {
+      href: `${STORE_BASE}/requisitions?status=submitted`,
+      icon: "fa-file-invoice",
+      label: "Link a requisition",
+      detail: awaiting.length ? `${awaiting.length} submitted waiting` : "None waiting",
+      tone: awaiting.length ? "is-warn" : "",
+      external: true,
+    },
+    {
+      href: `${STORE_BASE}/stock`,
+      icon: "fa-warehouse",
+      label: "Stock board",
+      detail: "See counts after posting",
+      external: true,
+    },
+  ];
 
   return (
     <div className="app-page ofc-page store-page store-po-page">
-      <PageHeader
-        kicker="Supply"
-        icon="fa-dolly"
-        title="Purchases"
-        description="Receive goods into stock. Unit costs update the moment you confirm the GRN."
-        actions={
-          <>
-            <a className="admin-hero-btn is-primary" href="#grn-form">
-              New GRN
-            </a>
-            <Link className="admin-hero-btn" href={`${STORE_BASE}/requisitions?status=submitted`}>
-              Submitted reqs
-            </Link>
-          </>
-        }
-      />
+      <header className="store-po-top">
+        <div className="store-po-top-copy">
+          <p className="store-po-eyebrow">
+            <i className="fa-solid fa-dolly" aria-hidden="true" /> Store · Supply
+          </p>
+          <h1>Purchases</h1>
+          <p>Receive goods into stock. Unit costs update the moment you confirm the GRN.</p>
+        </div>
+        <div className="store-po-top-actions">
+          <Link className="admin-hero-btn" href={`${STORE_BASE}/requisitions?status=submitted`}>
+            Submitted reqs
+            {awaiting.length ? <span className="store-po-count">{awaiting.length}</span> : null}
+          </Link>
+          <a className="admin-hero-btn is-primary" href="#grn-form">
+            New GRN
+          </a>
+        </div>
+      </header>
 
       {hint ? (
         <div className="store-notice">
@@ -88,73 +126,71 @@ export default async function StorePurchasesPage({
         </div>
       ) : null}
 
-      <div className="store-ov-kpis">
-        <div className="store-ov-kpi">
-          <span>This week</span>
+      <div className="store-po-stats" aria-label="Purchase summary">
+        <div>
           <strong>{weekRows.length}</strong>
-          <small>GRNs posted</small>
+          <span>This week</span>
+          <em>GRNs posted</em>
         </div>
-        <div className="store-ov-kpi">
-          <span>Week value</span>
+        <div>
           <strong>{money(weekTotal)}</strong>
-          <small>At unit cost</small>
+          <span>Week value</span>
+          <em>At unit cost</em>
         </div>
         <Link
           href={`${STORE_BASE}/requisitions?status=submitted`}
-          className={`store-ov-kpi${awaiting.length ? " is-warn" : ""}`}
+          className={awaiting.length ? "is-warn" : undefined}
         >
-          <span>Awaiting receipt</span>
           <strong>{awaiting.length}</strong>
-          <small>Submitted requisitions</small>
+          <span>Awaiting receipt</span>
+          <em>Submitted requisitions</em>
         </Link>
-        <Link href={`${STORE_BASE}/suppliers`} className="store-ov-kpi">
+        <Link href={`${STORE_BASE}/suppliers`}>
+          <strong>{supplierCount}</strong>
           <span>Suppliers</span>
-          <strong>{(suppliers || []).length}</strong>
-          <small>Active vendors</small>
+          <em>Active vendors</em>
         </Link>
       </div>
 
-      <section className="store-ov-portals" aria-label="Purchase shortcuts">
-        <a href="#grn-form" className="store-ov-portal">
-          <span className="store-ov-portal-icon" aria-hidden="true">
-            <i className="fa-solid fa-plus" />
-          </span>
-          <span className="store-ov-portal-copy">
-            <strong>Post a GRN</strong>
-            <small>Receive stock from a delivery</small>
-          </span>
-          <i className="fa-solid fa-chevron-right" aria-hidden="true" />
-        </a>
-        <Link href={`${STORE_BASE}/requisitions?status=submitted`} className="store-ov-portal">
-          <span className="store-ov-portal-icon" aria-hidden="true">
-            <i className="fa-solid fa-file-invoice" />
-          </span>
-          <span className="store-ov-portal-copy">
-            <strong>Link a requisition</strong>
-            <small>{awaiting.length ? `${awaiting.length} submitted` : "None waiting"}</small>
-          </span>
-          <i className="fa-solid fa-chevron-right" aria-hidden="true" />
-        </Link>
-        <Link href={`${STORE_BASE}/stock`} className="store-ov-portal">
-          <span className="store-ov-portal-icon" aria-hidden="true">
-            <i className="fa-solid fa-warehouse" />
-          </span>
-          <span className="store-ov-portal-copy">
-            <strong>Stock board</strong>
-            <small>See counts after posting</small>
-          </span>
-          <i className="fa-solid fa-chevron-right" aria-hidden="true" />
-        </Link>
+      <section className="store-po-nav" aria-label="Purchase shortcuts">
+        {shortcuts.map((item) =>
+          item.external ? (
+            <Link key={item.href} href={item.href} className={`store-po-nav-card${item.tone ? ` ${item.tone}` : ""}`}>
+              <span className="store-po-nav-icon" aria-hidden="true">
+                <i className={`fa-solid ${item.icon}`} />
+              </span>
+              <span className="store-po-nav-copy">
+                <strong>{item.label}</strong>
+                <small>{item.detail}</small>
+              </span>
+              <i className="fa-solid fa-chevron-right" aria-hidden="true" />
+            </Link>
+          ) : (
+            <a key={item.href} href={item.href} className="store-po-nav-card">
+              <span className="store-po-nav-icon" aria-hidden="true">
+                <i className={`fa-solid ${item.icon}`} />
+              </span>
+              <span className="store-po-nav-copy">
+                <strong>{item.label}</strong>
+                <small>{item.detail}</small>
+              </span>
+              <i className="fa-solid fa-chevron-right" aria-hidden="true" />
+            </a>
+          ),
+        )}
       </section>
 
-      <section className="store-panel store-po-compose" id="grn-form">
-        <div className="store-panel-head">
-          <div>
-            <h2>1. Goods received</h2>
-            <p>Supplier delivery note or invoice</p>
+      <div className="store-po-workspace">
+        <section className="store-po-compose" id="grn-form" aria-labelledby="po-compose-title">
+          <div className="store-po-panel-head">
+            <div>
+              <p className="store-po-kicker">Create</p>
+              <h2 id="po-compose-title">Goods received</h2>
+              <p>Supplier delivery note or invoice — stock posts when you confirm.</p>
+            </div>
+            {awaiting.length ? <span className="store-po-pill">{awaiting.length} reqs ready</span> : null}
           </div>
-        </div>
-        <div className="store-panel-body">
+
           <ActionForm action={createPurchase} className="store-form store-po-form">
             <div className="store-po-meta">
               <label>
@@ -195,39 +231,44 @@ export default async function StorePurchasesPage({
 
             <PurchaseLines />
 
-            <div className="store-req-submit">
-              <button className="store-btn is-gold" type="submit">
+            <div className="store-po-submit">
+              <span className="store-po-submit-note">Adds stock and updates last unit cost</span>
+              <button className="store-btn is-navy" type="submit">
                 <i className="fa-solid fa-check" aria-hidden="true" /> Post goods receipt
               </button>
-              <span className="store-muted">Adds stock and updates last unit cost</span>
             </div>
           </ActionForm>
-        </div>
-      </section>
+        </section>
 
-      <section className="store-panel">
-        <div className="store-panel-head">
-          <div>
-            <h2>2. Recent GRNs</h2>
-            <p>{purchaseRows.length} latest receipts</p>
+        <section className="store-po-history" aria-labelledby="po-history-title">
+          <div className="store-po-panel-head">
+            <div>
+              <p className="store-po-kicker">History</p>
+              <h2 id="po-history-title">Recent GRNs</h2>
+              <p>
+                {purchaseRows.length
+                  ? `${purchaseRows.length} latest receipt${purchaseRows.length === 1 ? "" : "s"}`
+                  : "Nothing posted yet"}
+              </p>
+            </div>
+            <Link className="store-po-link" href={`${STORE_BASE}/reports`}>
+              Reports
+            </Link>
           </div>
-        </div>
-        <div className="store-panel-body store-req-list-body">
+
           {!purchaseRows.length ? (
-            <div className="store-stock-clear">
-              <span className="store-stock-clear-icon" aria-hidden="true">
+            <div className="store-po-empty">
+              <div className="store-po-empty-mark" aria-hidden="true">
                 <i className="fa-solid fa-dolly" />
-              </span>
-              <div>
-                <strong>No purchases yet</strong>
-                <p>Post the first goods receipt above when a delivery arrives.</p>
               </div>
+              <strong>No purchases yet</strong>
+              <p>Post the first goods receipt when a delivery arrives.</p>
               <a className="store-btn is-soft" href="#grn-form">
                 New GRN
               </a>
             </div>
           ) : (
-            <ul className="store-req-list">
+            <ul className="store-po-list">
               {purchaseRows.map((row) => {
                 const supplier = row.store_suppliers as { name?: string } | null;
                 const linked = row.store_requisitions as { number?: string } | null;
@@ -236,11 +277,14 @@ export default async function StorePurchasesPage({
                 const pieces = lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
                 return (
                   <li key={row.id}>
-                    <div className="store-req-strip store-po-strip">
-                      <span className="store-req-strip-main">
-                        <strong>{row.number}</strong>
+                    <div className="store-po-strip">
+                      <span className="store-po-strip-main">
+                        <span className="store-po-strip-title">
+                          <strong>{row.number}</strong>
+                          <span className="store-badge is-ok">Received</span>
+                        </span>
                         <small>
-                          {row.received_on}
+                          {dayLabel(row.received_on)}
                           {supplier?.name ? ` · ${supplier.name}` : ""}
                           {linked?.number ? ` · ${linked.number}` : ""}
                         </small>
@@ -249,8 +293,7 @@ export default async function StorePurchasesPage({
                           {row.notes ? ` · ${row.notes}` : ""}
                         </em>
                       </span>
-                      <span className="store-badge is-ok">Received</span>
-                      <span className="store-req-strip-count">
+                      <span className="store-po-strip-side">
                         <strong>{money(total)}</strong>
                         <small>
                           {lines.length} line{lines.length === 1 ? "" : "s"} · {pieces} qty
@@ -262,8 +305,8 @@ export default async function StorePurchasesPage({
               })}
             </ul>
           )}
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   );
 }

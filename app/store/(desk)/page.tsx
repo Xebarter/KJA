@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { PageHeader } from "@/components/admin/PageHeader";
 import { isLowStock, money, schemaHint, todayKampala } from "@/lib/store";
 import { requireStore } from "@/lib/store-access";
 import { STORE_BASE } from "@/lib/store-nav";
@@ -17,6 +16,16 @@ function whenLabel(iso: string) {
   const stamp = String(iso || "");
   if (!stamp) return "-";
   return stamp.slice(0, 16).replace("T", " ");
+}
+
+function dayLabel(iso: string) {
+  const stamp = String(iso || "").slice(0, 10);
+  if (!stamp) return "-";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Kampala",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(`${stamp}T12:00:00+03:00`));
 }
 
 export default async function StoreOverviewPage() {
@@ -85,31 +94,37 @@ export default async function StoreOverviewPage() {
   const catalogueCount = items.length;
   const draftCount = draftReqs.count ?? 0;
   const needsCount = lowCount + draftCount;
+  const issuesTodayCount = issuesToday.count ?? 0;
+  const issuesWeekCount = issuesWeek.count ?? 0;
+  const purchasesWeekCount = purchasesWeek.count ?? 0;
+  const suppliersActive = suppliersCount.count ?? 0;
 
   const portals = [
     {
       href: `${STORE_BASE}/issues`,
       icon: "fa-hand-holding",
       label: "Issue desk",
-      detail: `${(issuesToday.count ?? 0).toLocaleString("en-GB")} issued today`,
+      detail: `${issuesTodayCount.toLocaleString("en-GB")} issued today`,
     },
     {
       href: `${STORE_BASE}/stock`,
       icon: "fa-warehouse",
       label: "Stock board",
       detail: lowCount ? `${lowCount} below reorder` : "All levels healthy",
+      tone: lowCount ? "is-warn" : "",
     },
     {
       href: `${STORE_BASE}/requisitions`,
       icon: "fa-file-invoice",
       label: "Requisitions",
-      detail: `${draftCount.toLocaleString("en-GB")} draft${draftCount === 1 ? "" : "s"} · PDF ready`,
+      detail: `${draftCount.toLocaleString("en-GB")} draft${draftCount === 1 ? "" : "s"} open`,
+      tone: draftCount ? "is-warn" : "",
     },
     {
       href: `${STORE_BASE}/purchases`,
       icon: "fa-dolly",
       label: "Goods received",
-      detail: `${(purchasesWeek.count ?? 0).toLocaleString("en-GB")} in the last 7 days`,
+      detail: `${purchasesWeekCount.toLocaleString("en-GB")} in the last 7 days`,
     },
     {
       href: `${STORE_BASE}/items`,
@@ -125,85 +140,90 @@ export default async function StoreOverviewPage() {
     },
   ];
 
+  const attention = [
+    {
+      href: `${STORE_BASE}/stock`,
+      icon: "fa-triangle-exclamation",
+      label: "Low stock",
+      detail: "At or below reorder level",
+      value: lowCount,
+      done: !lowCount,
+      tone: lowCount ? "is-warn" : "is-ok",
+    },
+    {
+      href: `${STORE_BASE}/requisitions?status=draft`,
+      icon: "fa-file-invoice",
+      label: "Draft requisitions",
+      detail: "Ready to review and submit",
+      value: draftCount,
+      done: !draftCount,
+      tone: draftCount ? "is-warn" : "is-ok",
+    },
+    {
+      href: `${STORE_BASE}/purchases`,
+      icon: "fa-dolly",
+      label: "Receive goods",
+      detail: "Post a GRN when stock arrives",
+      value: purchasesWeekCount,
+      done: false,
+      tone: "",
+    },
+    {
+      href: `${STORE_BASE}/issues`,
+      icon: "fa-hand-holding",
+      label: "Issue desk",
+      detail: "Teachers and pupils",
+      value: issuesTodayCount,
+      done: false,
+      tone: "",
+    },
+  ];
+
   return (
     <div className="app-page ofc-page store-page store-overview">
-      <PageHeader
-        kicker="Store"
-        icon="fa-store"
-        title="Store desk"
-        description="Issue school materials to staff and pupils, watch reorder levels, and keep suppliers moving."
-        actions={
-          <>
+      <header className="store-ov-top">
+        <div className="store-ov-top-main">
+          <div className="store-ov-top-copy">
+            <p className="store-ov-eyebrow">
+              <i className="fa-solid fa-store" aria-hidden="true" /> Store · Desk
+            </p>
+            <h1>Store desk</h1>
+            <p>Issue materials, watch reorder levels, and keep purchasing moving from one calm workspace.</p>
+          </div>
+          <div className="store-ov-top-actions">
             <Link className="admin-hero-btn is-primary" href={`${STORE_BASE}/issues`}>
               New issue
             </Link>
             <Link className="admin-hero-btn" href={`${STORE_BASE}/requisitions`}>
               Requisitions
             </Link>
-          </>
-        }
-      >
-        <div className="store-todo">
-          <div className="store-todo-head">
+          </div>
+        </div>
+
+        <aside className="store-ov-todo" aria-label="Needs attention">
+          <div className="store-ov-todo-head">
             <span>Needs you</span>
             <em className={needsCount ? undefined : "is-clear"}>{needsCount ? needsCount : "Clear"}</em>
           </div>
           <ul>
-            <li>
-              <Link className={lowCount ? undefined : "is-done"} href={`${STORE_BASE}/stock`}>
-                <span className="store-todo-icon" aria-hidden="true">
-                  <i className="fa-solid fa-triangle-exclamation" />
-                </span>
-                <span className="store-todo-text">
-                  <strong>Low stock</strong>
-                  <small>At or below reorder level</small>
-                </span>
-                <em>{lowCount}</em>
-                <i className="fa-solid fa-chevron-right store-todo-go" aria-hidden="true" />
-              </Link>
-            </li>
-            <li>
-              <Link className={draftCount ? undefined : "is-done"} href={`${STORE_BASE}/requisitions?status=draft`}>
-                <span className="store-todo-icon" aria-hidden="true">
-                  <i className="fa-solid fa-file-invoice" />
-                </span>
-                <span className="store-todo-text">
-                  <strong>Draft requisitions</strong>
-                  <small>Ready to review and submit</small>
-                </span>
-                <em>{draftCount}</em>
-                <i className="fa-solid fa-chevron-right store-todo-go" aria-hidden="true" />
-              </Link>
-            </li>
-            <li>
-              <Link href={`${STORE_BASE}/purchases`}>
-                <span className="store-todo-icon" aria-hidden="true">
-                  <i className="fa-solid fa-dolly" />
-                </span>
-                <span className="store-todo-text">
-                  <strong>Receive goods</strong>
-                  <small>Post a GRN when stock arrives</small>
-                </span>
-                <em>{(purchasesWeek.count ?? 0).toLocaleString("en-GB")}</em>
-                <i className="fa-solid fa-chevron-right store-todo-go" aria-hidden="true" />
-              </Link>
-            </li>
-            <li>
-              <Link href={`${STORE_BASE}/issues`}>
-                <span className="store-todo-icon" aria-hidden="true">
-                  <i className="fa-solid fa-hand-holding" />
-                </span>
-                <span className="store-todo-text">
-                  <strong>Issue desk</strong>
-                  <small>Teachers and pupils</small>
-                </span>
-                <em>{(issuesToday.count ?? 0).toLocaleString("en-GB")}</em>
-                <i className="fa-solid fa-chevron-right store-todo-go" aria-hidden="true" />
-              </Link>
-            </li>
+            {attention.map((item) => (
+              <li key={item.href + item.label}>
+                <Link href={item.href} className={`${item.tone}${item.done ? " is-done" : ""}`.trim()}>
+                  <span className="store-ov-todo-icon" aria-hidden="true">
+                    <i className={`fa-solid ${item.icon}`} />
+                  </span>
+                  <span className="store-ov-todo-copy">
+                    <strong>{item.label}</strong>
+                    <small>{item.detail}</small>
+                  </span>
+                  <em>{item.value}</em>
+                  <i className="fa-solid fa-chevron-right" aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
           </ul>
-        </div>
-      </PageHeader>
+        </aside>
+      </header>
 
       {hint ? (
         <div className="store-notice">
@@ -215,47 +235,54 @@ export default async function StoreOverviewPage() {
         </div>
       ) : null}
 
-      <div className="store-ov-kpis">
-        <Link className={`store-ov-kpi${lowCount ? " is-warn" : ""}`} href={`${STORE_BASE}/stock`}>
-          <span>Low stock</span>
+      <div className="store-ov-stats" aria-label="Store summary">
+        <Link href={`${STORE_BASE}/stock`} className={lowCount ? "is-warn" : undefined}>
           <strong>{lowCount.toLocaleString("en-GB")}</strong>
-          <small>Need reorder</small>
+          <span>Low stock</span>
         </Link>
-        <Link className={`store-ov-kpi${draftCount ? " is-warn" : ""}`} href={`${STORE_BASE}/requisitions?status=draft`}>
-          <span>Draft requisitions</span>
+        <Link href={`${STORE_BASE}/requisitions?status=draft`} className={draftCount ? "is-warn" : undefined}>
           <strong>{draftCount.toLocaleString("en-GB")}</strong>
-          <small>Ready to submit</small>
+          <span>Drafts</span>
         </Link>
-        <Link className="store-ov-kpi" href={`${STORE_BASE}/issues`}>
+        <Link href={`${STORE_BASE}/issues`}>
+          <strong>{issuesTodayCount.toLocaleString("en-GB")}</strong>
           <span>Issues today</span>
-          <strong>{(issuesToday.count ?? 0).toLocaleString("en-GB")}</strong>
-          <small>{(issuesWeek.count ?? 0).toLocaleString("en-GB")} this week</small>
+          <em>{issuesWeekCount.toLocaleString("en-GB")} this week</em>
         </Link>
-        <Link className="store-ov-kpi" href={`${STORE_BASE}/reports`}>
-          <span>Stock value</span>
+        <Link href={`${STORE_BASE}/reports`}>
           <strong>{money(stockValue)}</strong>
-          <small>At cost</small>
+          <span>Stock value</span>
+          <em>At cost</em>
         </Link>
       </div>
 
-      <section className="store-ov-portals" aria-label="Store areas">
-        {portals.map((item) => (
-          <Link key={item.href} href={item.href} className="store-ov-portal">
-            <span className="store-ov-portal-icon" aria-hidden="true">
-              <i className={`fa-solid ${item.icon}`} />
-            </span>
-            <span className="store-ov-portal-copy">
-              <strong>{item.label}</strong>
-              <small>{item.detail}</small>
-            </span>
-            <i className="fa-solid fa-chevron-right" aria-hidden="true" />
-          </Link>
-        ))}
+      <section className="store-ov-nav" aria-label="Store areas">
+        <div className="store-ov-panel-head">
+          <div>
+            <p className="store-ov-eyebrow">Navigate</p>
+            <h2>Desk areas</h2>
+            <p>Jump straight into the work surface you need.</p>
+          </div>
+        </div>
+        <div className="store-ov-nav-grid">
+          {portals.map((item) => (
+            <Link key={item.href} href={item.href} className={`store-ov-nav-card${item.tone ? ` ${item.tone}` : ""}`}>
+              <span className="store-ov-nav-icon" aria-hidden="true">
+                <i className={`fa-solid ${item.icon}`} />
+              </span>
+              <span className="store-ov-nav-copy">
+                <strong>{item.label}</strong>
+                <small>{item.detail}</small>
+              </span>
+              <i className="fa-solid fa-chevron-right" aria-hidden="true" />
+            </Link>
+          ))}
+        </div>
       </section>
 
       <div className="store-ov-grid">
-        <section className="store-card">
-          <header>
+        <section className="store-ov-panel">
+          <div className="store-ov-panel-head">
             <div>
               <h2>Inventory</h2>
               <p>Active catalogue at a glance</p>
@@ -263,7 +290,7 @@ export default async function StoreOverviewPage() {
             <Link className="store-ov-link" href={`${STORE_BASE}/items`}>
               Catalogue
             </Link>
-          </header>
+          </div>
           <ul className="store-ov-facts">
             <li>
               <span>Active items</span>
@@ -279,28 +306,17 @@ export default async function StoreOverviewPage() {
             </li>
             <li>
               <span>Active suppliers</span>
-              <strong>{(suppliersCount.count ?? 0).toLocaleString("en-GB")}</strong>
+              <strong>{suppliersActive.toLocaleString("en-GB")}</strong>
             </li>
             <li>
               <span>GRNs this week</span>
-              <strong>{(purchasesWeek.count ?? 0).toLocaleString("en-GB")}</strong>
+              <strong>{purchasesWeekCount.toLocaleString("en-GB")}</strong>
             </li>
           </ul>
           {lowList.length ? (
-            <div style={{ margin: "0 1.15rem 1.1rem", paddingTop: "0.85rem", borderTop: "1px solid #efe9df" }}>
-              <p
-                style={{
-                  margin: "0 0 0.55rem",
-                  color: "#8a8174",
-                  fontSize: "0.68rem",
-                  fontWeight: 800,
-                  letterSpacing: "0.06em",
-                  textTransform: "uppercase",
-                }}
-              >
-                Lowest stock
-              </p>
-              <ul className="store-feed" style={{ padding: 0 }}>
+            <div className="store-ov-low">
+              <p className="store-ov-eyebrow">Lowest stock</p>
+              <ul className="store-ov-feed">
                 {lowList.map((row) => (
                   <li key={row.id}>
                     <Link href={`${STORE_BASE}/items?edit=${row.id}`}>
@@ -317,30 +333,28 @@ export default async function StoreOverviewPage() {
               </ul>
             </div>
           ) : (
-            <p className="store-blank" style={{ paddingTop: 0 }}>
-              All active items are above reorder level.
-            </p>
+            <p className="store-ov-blank">All active items are above reorder level.</p>
           )}
         </section>
 
-        <section className="store-card">
-          <header>
+        <section className="store-ov-panel">
+          <div className="store-ov-panel-head">
             <div>
               <h2>This week</h2>
-              <p>Activity since {weekAgo}</p>
+              <p>Activity since {dayLabel(weekAgo)}</p>
             </div>
             <Link className="store-ov-link" href={`${STORE_BASE}/reports`}>
               Reports
             </Link>
-          </header>
+          </div>
           <ul className="store-ov-facts">
             <li>
               <span>Issues</span>
-              <strong>{(issuesWeek.count ?? 0).toLocaleString("en-GB")}</strong>
+              <strong>{issuesWeekCount.toLocaleString("en-GB")}</strong>
             </li>
             <li>
               <span>Goods receipts</span>
-              <strong>{(purchasesWeek.count ?? 0).toLocaleString("en-GB")}</strong>
+              <strong>{purchasesWeekCount.toLocaleString("en-GB")}</strong>
             </li>
             <li>
               <span>Draft requisitions</span>
@@ -349,8 +363,8 @@ export default async function StoreOverviewPage() {
           </ul>
         </section>
 
-        <section className="store-card">
-          <header>
+        <section className="store-ov-panel">
+          <div className="store-ov-panel-head">
             <div>
               <h2>Recent issues</h2>
               <p>Latest slips from the counter</p>
@@ -358,14 +372,14 @@ export default async function StoreOverviewPage() {
             <Link className="store-ov-link" href={`${STORE_BASE}/issues`}>
               Issue desk
             </Link>
-          </header>
+          </div>
           {!recentIssues.data?.length ? (
-            <p className="store-blank">
+            <p className="store-ov-blank">
               <i className="fa-solid fa-hand-holding" aria-hidden="true" />
-              No issues yet - start from the issue desk.
+              No issues yet — start from the issue desk.
             </p>
           ) : (
-            <ul className="store-feed">
+            <ul className="store-ov-feed">
               {(recentIssues.data || []).map((row) => {
                 const pupil = row.students as { full_name?: string } | null;
                 const teacher = row.teaching_staff as { full_name?: string } | null;
@@ -392,8 +406,8 @@ export default async function StoreOverviewPage() {
           )}
         </section>
 
-        <section className="store-card">
-          <header>
+        <section className="store-ov-panel">
+          <div className="store-ov-panel-head">
             <div>
               <h2>Recent purchases</h2>
               <p>Goods received into stock</p>
@@ -401,21 +415,21 @@ export default async function StoreOverviewPage() {
             <Link className="store-ov-link" href={`${STORE_BASE}/purchases`}>
               Purchases
             </Link>
-          </header>
+          </div>
           {!recentPurchases.data?.length ? (
-            <p className="store-blank">
+            <p className="store-ov-blank">
               <i className="fa-solid fa-dolly" aria-hidden="true" />
               No goods receipts yet.
             </p>
           ) : (
-            <ul className="store-feed">
+            <ul className="store-ov-feed">
               {(recentPurchases.data || []).map((row) => {
                 const supplier = row.store_suppliers as { name?: string } | null;
                 const lines = (row.store_purchase_lines as { qty: number; unit_cost: number }[]) || [];
                 const total = lines.reduce((sum, line) => sum + Number(line.qty) * Number(line.unit_cost), 0);
                 return (
                   <li key={row.id}>
-                    <div className="store-feed-row">
+                    <div className="store-ov-feed-row">
                       <span>
                         <strong>
                           {row.number} · {supplier?.name || "Supplier"}

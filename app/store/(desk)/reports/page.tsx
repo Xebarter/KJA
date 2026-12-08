@@ -125,8 +125,9 @@ export default async function StoreReportsPage({
 
   const lowest = catalogue
     .slice()
-    .sort((a, b) => Number(a.qty_on_hand) - Number(b.qty_on_hand))
+    .sort((a, b) => Number(a.qty_on_hand) - Number(b.qty_on_hand) || String(a.name).localeCompare(String(b.name)))
     .slice(0, 8);
+  const watchLowCount = lowest.filter((row) => isLowStock(row)).length;
 
   const recentIssues = (issues.data || []).slice(0, 6);
   const recentPurchases = (purchases || []).slice(0, 6);
@@ -257,218 +258,344 @@ export default async function StoreReportsPage({
       </section>
 
       <div className="store-rpt-grid">
-        <section className="store-rpt-card">
+        <section className="store-rpt-card is-sky">
           <header>
             <div>
               <h2>Top issued items</h2>
-              <p>{range.label}</p>
+              <p>Most moved stock in {range.label.toLowerCase()}</p>
             </div>
-            <Link className="store-ov-link" href={`${STORE_BASE}/issues`}>
-              Issue desk
-            </Link>
+            <div className="store-rpt-card-tools">
+              {topIssued.length ? (
+                <span className="store-rpt-chip">{topIssued.length} item{topIssued.length === 1 ? "" : "s"}</span>
+              ) : null}
+              <Link className="store-ov-link" href={`${STORE_BASE}/issues`}>
+                Issue desk
+              </Link>
+            </div>
           </header>
           {!topIssued.length ? (
-            <p className="store-blank">No issues in this period.</p>
+            <div className="store-rpt-empty">
+              <span aria-hidden="true"><i className="fa-solid fa-box-archive" /></span>
+              <div>
+                <strong>No issues in this period</strong>
+                <p>Issue stock from the desk to see what moves most.</p>
+              </div>
+            </div>
           ) : (
-            <ul className="store-rpt-bars">
-              {topIssued.map((row) => (
-                <li key={`${row.sku}-${row.name}`}>
-                  <div className="store-rpt-bar-meta">
-                    <strong>{row.name}</strong>
-                    <span>
-                      {qty(row.qty, row.unit)}
-                      {row.sku ? ` · ${row.sku}` : ""}
-                    </span>
-                  </div>
-                  <span className="store-rpt-bar" aria-hidden="true">
-                    <span style={{ width: `${Math.max(8, (row.qty / maxIssued) * 100)}%` }} />
-                  </span>
-                </li>
-              ))}
+            <ul className="store-rpt-rank is-sky">
+              {topIssued.map((row, index) => {
+                const share = Math.round((row.qty / maxIssued) * 100);
+                return (
+                  <li key={`${row.sku}-${row.name}`} style={{ ["--i" as string]: index }}>
+                    <div className="store-rpt-rank-no" aria-hidden="true">{String(index + 1).padStart(2, "0")}</div>
+                    <div className="store-rpt-rank-body">
+                      <div className="store-rpt-rank-top">
+                        <div>
+                          <strong>{row.name}</strong>
+                          {row.sku ? <small>{row.sku}</small> : null}
+                        </div>
+                        <span className="store-rpt-rank-value">{qty(row.qty, row.unit)}</span>
+                      </div>
+                      <span className="store-rpt-rank-bar" aria-hidden="true">
+                        <span style={{ width: `${Math.max(8, share)}%` }} />
+                      </span>
+                      <em className="store-rpt-rank-share">{share}% of top item</em>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
 
-        <section className="store-rpt-card">
+        <section className="store-rpt-card is-gold">
           <header>
             <div>
               <h2>Purchase spend by supplier</h2>
-              <p>{range.label}</p>
+              <p>Goods received in {range.label.toLowerCase()}</p>
             </div>
-            <Link className="store-ov-link" href={`${STORE_BASE}/purchases`}>
-              Purchases
-            </Link>
+            <div className="store-rpt-card-tools">
+              {supplierRows.length ? (
+                <span className="store-rpt-chip is-gold">{money(purchaseTotal)} total</span>
+              ) : null}
+              <Link className="store-ov-link" href={`${STORE_BASE}/purchases`}>
+                Purchases
+              </Link>
+            </div>
           </header>
           {!supplierRows.length ? (
-            <p className="store-blank">No purchases in this period.</p>
+            <div className="store-rpt-empty">
+              <span aria-hidden="true"><i className="fa-solid fa-truck" /></span>
+              <div>
+                <strong>No purchases in this period</strong>
+                <p>Receive stock to build supplier spend.</p>
+              </div>
+            </div>
           ) : (
-            <ul className="store-rpt-bars is-gold">
-              {supplierRows.map(([name, total]) => (
-                <li key={name}>
-                  <div className="store-rpt-bar-meta">
-                    <strong>{name}</strong>
-                    <span>{money(total)}</span>
-                  </div>
-                  <span className="store-rpt-bar" aria-hidden="true">
-                    <span style={{ width: `${Math.max(8, (total / maxSupplier) * 100)}%` }} />
-                  </span>
-                </li>
-              ))}
+            <ul className="store-rpt-rank is-gold">
+              {supplierRows.map(([name, total], index) => {
+                const share = Math.round((total / maxSupplier) * 100);
+                return (
+                  <li key={name} style={{ ["--i" as string]: index }}>
+                    <div className="store-rpt-rank-no" aria-hidden="true">{String(index + 1).padStart(2, "0")}</div>
+                    <div className="store-rpt-rank-body">
+                      <div className="store-rpt-rank-top">
+                        <div>
+                          <strong>{name}</strong>
+                          <small>{share}% of top supplier</small>
+                        </div>
+                        <span className="store-rpt-rank-value">{money(total)}</span>
+                      </div>
+                      <span className="store-rpt-rank-bar" aria-hidden="true">
+                        <span style={{ width: `${Math.max(8, share)}%` }} />
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
 
-        <section className="store-rpt-card">
+        <section className="store-rpt-card is-navy">
           <header>
             <div>
               <h2>Value by category</h2>
-              <p>Stock at cost</p>
+              <p>On-hand stock at cost</p>
             </div>
-            <Link className="store-ov-link" href={`${STORE_BASE}/items`}>
-              Catalogue
-            </Link>
+            <div className="store-rpt-card-tools">
+              {categoryRows.length ? (
+                <span className="store-rpt-chip is-navy">{money(stockValue)}</span>
+              ) : null}
+              <Link className="store-ov-link" href={`${STORE_BASE}/items`}>
+                Catalogue
+              </Link>
+            </div>
           </header>
           {!categoryRows.length ? (
-            <p className="store-blank">No active stock yet.</p>
+            <div className="store-rpt-empty">
+              <span aria-hidden="true"><i className="fa-solid fa-tags" /></span>
+              <div>
+                <strong>No active stock yet</strong>
+                <p>Categories appear once items are on the catalogue.</p>
+              </div>
+            </div>
           ) : (
-            <ul className="store-rpt-bars is-navy">
-              {categoryRows.map((row) => (
-                <li key={row.name}>
-                  <div className="store-rpt-bar-meta">
-                    <strong>{row.name}</strong>
-                    <span>
-                      {money(row.value)} · {row.skus} SKU{row.skus === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                  <span className="store-rpt-bar" aria-hidden="true">
-                    <span style={{ width: `${Math.max(8, (row.value / maxCategory) * 100)}%` }} />
-                  </span>
-                </li>
-              ))}
+            <ul className="store-rpt-rank is-navy">
+              {categoryRows.map((row, index) => {
+                const share = Math.round((row.value / maxCategory) * 100);
+                return (
+                  <li key={row.name} style={{ ["--i" as string]: index }}>
+                    <div className="store-rpt-rank-no" aria-hidden="true">{String(index + 1).padStart(2, "0")}</div>
+                    <div className="store-rpt-rank-body">
+                      <div className="store-rpt-rank-top">
+                        <div>
+                          <strong>{row.name}</strong>
+                          <small>
+                            {row.skus} SKU{row.skus === 1 ? "" : "s"}
+                          </small>
+                        </div>
+                        <span className="store-rpt-rank-value">{money(row.value)}</span>
+                      </div>
+                      <span className="store-rpt-rank-bar" aria-hidden="true">
+                        <span style={{ width: `${Math.max(8, share)}%` }} />
+                      </span>
+                      <em className="store-rpt-rank-share">{share}% of top category</em>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
 
-        <section className="store-rpt-card">
+        <section className="store-rpt-card is-watch">
           <header>
             <div>
               <h2>Stock watch</h2>
-              <p>Lowest on-hand levels</p>
+              <p>Lowest on-hand levels across the catalogue</p>
             </div>
-            <Link className="store-ov-link" href={`${STORE_BASE}/stock`}>
-              Stock board
-            </Link>
+            <div className="store-rpt-card-tools">
+              {lowest.length ? (
+                <span className={`store-rpt-chip${watchLowCount ? " is-warn" : " is-ok"}`}>
+                  {watchLowCount
+                    ? `${watchLowCount} below reorder`
+                    : "All above reorder"}
+                </span>
+              ) : null}
+              <Link className="store-ov-link" href={`${STORE_BASE}/stock`}>
+                Stock board
+              </Link>
+            </div>
           </header>
-          <div className="store-table-wrap">
-            <table className="store-table">
-              <thead>
-                <tr>
-                  <th>Item</th>
-                  <th className="num">On hand</th>
-                  <th className="num">Reorder</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lowest.map((row) => {
-                  const low = isLowStock(row);
-                  return (
-                    <tr key={row.id} className={low ? "is-warn-row" : undefined}>
-                      <td>
-                        <strong>{row.name}</strong>
-                        <div className="store-muted">{row.sku}</div>
-                      </td>
-                      <td className="num">{qty(Number(row.qty_on_hand), String(row.unit || "pcs"))}</td>
-                      <td className="num">{qty(Number(row.reorder_level))}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {!lowest.length ? (
+            <div className="store-rpt-empty">
+              <span aria-hidden="true"><i className="fa-solid fa-box-open" /></span>
+              <div>
+                <strong>No active stock yet</strong>
+                <p>Add items to the catalogue to start watching levels.</p>
+              </div>
+            </div>
+          ) : (
+            <ul className="store-rpt-watch">
+              {lowest.map((row, index) => {
+                const onHand = Number(row.qty_on_hand) || 0;
+                const reorder = Number(row.reorder_level) || 0;
+                const empty = onHand <= 0;
+                const low = isLowStock(row);
+                const ratio =
+                  reorder <= 0 ? (onHand > 0 ? 1 : 0) : Math.max(0, Math.min(1, onHand / reorder));
+                const tone = empty ? "empty" : low ? "low" : "ok";
+                const category = (row.store_categories as { name?: string } | null)?.name || "Uncategorised";
+                return (
+                  <li key={row.id} className={`store-rpt-watch-row is-${tone}`} style={{ ["--i" as string]: index }}>
+                    <div className="store-rpt-watch-rank" aria-hidden="true">
+                      {String(index + 1).padStart(2, "0")}
+                    </div>
+                    <div className="store-rpt-watch-body">
+                      <div className="store-rpt-watch-top">
+                        <div className="store-rpt-watch-copy">
+                          <strong>{row.name}</strong>
+                          <small>
+                            <span className="store-rpt-watch-sku">{row.sku}</span>
+                            <span aria-hidden="true">·</span>
+                            {category}
+                          </small>
+                        </div>
+                        <span className={`store-rpt-watch-badge is-${tone}`}>
+                          {empty ? "Out" : low ? "Low" : "OK"}
+                        </span>
+                      </div>
+                      <div className="store-rpt-watch-meter" aria-hidden="true">
+                        <span style={{ width: `${Math.round(ratio * 100)}%` }} />
+                      </div>
+                      <div className="store-rpt-watch-metrics">
+                        <span>
+                          <em>On hand</em>
+                          <strong>{qty(onHand, String(row.unit || "pcs"))}</strong>
+                        </span>
+                        <span>
+                          <em>Reorder at</em>
+                          <strong>{qty(reorder, String(row.unit || "pcs"))}</strong>
+                        </span>
+                        <span>
+                          <em>Fill</em>
+                          <strong>{Math.round(ratio * 100)}%</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       </div>
 
       <div className="store-rpt-grid is-wide">
-        <section className="store-rpt-card">
+        <section className="store-rpt-card is-feed">
           <header>
             <div>
               <h2>Recent issues</h2>
-              <p>Latest in {range.label.toLowerCase()}</p>
+              <p>Latest movements in {range.label.toLowerCase()}</p>
+            </div>
+            <div className="store-rpt-card-tools">
+              {recentIssues.length ? (
+                <span className="store-rpt-chip">{recentIssues.length} shown</span>
+              ) : null}
+              <Link className="store-ov-link" href={`${STORE_BASE}/issues`}>
+                All issues
+              </Link>
             </div>
           </header>
           {!recentIssues.length ? (
-            <p className="store-blank">Nothing issued in this window.</p>
-          ) : (
-            <div className="store-table-wrap">
-              <table className="store-table">
-                <thead>
-                  <tr>
-                    <th>Number</th>
-                    <th>Recipient</th>
-                    <th className="num">Qty</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentIssues.map((row) => {
-                    const pupil = row.students as { full_name?: string } | null;
-                    const teacher = row.teaching_staff as { full_name?: string } | null;
-                    const lines = (row.store_issue_lines as { qty: number }[]) || [];
-                    const total = lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
-                    return (
-                      <tr key={row.id}>
-                        <td>
-                          <strong>{row.number}</strong>
-                          <div className="store-muted">{dayLabel(String(row.issued_at).slice(0, 10))}</div>
-                        </td>
-                        <td>{(row.recipient_kind === "pupil" ? pupil?.full_name : teacher?.full_name) || "-"}</td>
-                        <td className="num">{qty(total)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="store-rpt-empty">
+              <span aria-hidden="true"><i className="fa-solid fa-receipt" /></span>
+              <div>
+                <strong>Nothing issued in this window</strong>
+                <p>New issues will appear here as soon as stock goes out.</p>
+              </div>
             </div>
+          ) : (
+            <ul className="store-rpt-feed">
+              {recentIssues.map((row, index) => {
+                const pupil = row.students as { full_name?: string } | null;
+                const teacher = row.teaching_staff as { full_name?: string } | null;
+                const lines = (row.store_issue_lines as { qty: number }[]) || [];
+                const total = lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
+                const recipient =
+                  (row.recipient_kind === "pupil" ? pupil?.full_name : teacher?.full_name) || "Unnamed recipient";
+                const kind = row.recipient_kind === "pupil" ? "Pupil" : "Staff";
+                return (
+                  <li key={row.id} style={{ ["--i" as string]: index }}>
+                    <div className="store-rpt-feed-icon is-sky" aria-hidden="true">
+                      <i className="fa-solid fa-arrow-up-from-bracket" />
+                    </div>
+                    <div className="store-rpt-feed-copy">
+                      <div className="store-rpt-feed-top">
+                        <strong>{row.number}</strong>
+                        <span>{qty(total)}</span>
+                      </div>
+                      <p>
+                        {recipient}
+                        <span aria-hidden="true"> · </span>
+                        {kind}
+                      </p>
+                      <small>{dayLabel(String(row.issued_at).slice(0, 10))}</small>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </section>
 
-        <section className="store-rpt-card">
+        <section className="store-rpt-card is-feed">
           <header>
             <div>
               <h2>Recent purchases</h2>
-              <p>Goods received</p>
+              <p>Latest goods received</p>
             </div>
-            <span className="store-rpt-chip">{(supplierCount ?? 0).toLocaleString("en-GB")} suppliers</span>
+            <div className="store-rpt-card-tools">
+              <span className="store-rpt-chip">
+                {(supplierCount ?? 0).toLocaleString("en-GB")} suppliers
+              </span>
+              <Link className="store-ov-link" href={`${STORE_BASE}/purchases`}>
+                All purchases
+              </Link>
+            </div>
           </header>
           {!recentPurchases.length ? (
-            <p className="store-blank">No receipts in this window.</p>
-          ) : (
-            <div className="store-table-wrap">
-              <table className="store-table">
-                <thead>
-                  <tr>
-                    <th>Number</th>
-                    <th>Supplier</th>
-                    <th className="num">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentPurchases.map((row) => {
-                    const lines = (row.store_purchase_lines as { qty: number; unit_cost: number }[]) || [];
-                    const total = lines.reduce((sum, line) => sum + Number(line.qty) * Number(line.unit_cost), 0);
-                    return (
-                      <tr key={row.id}>
-                        <td>
-                          <strong>{row.number}</strong>
-                          <div className="store-muted">{dayLabel(String(row.received_on))}</div>
-                        </td>
-                        <td>{(row.store_suppliers as { name?: string } | null)?.name || "-"}</td>
-                        <td className="num">{money(total)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="store-rpt-empty">
+              <span aria-hidden="true"><i className="fa-solid fa-cart-flatbed" /></span>
+              <div>
+                <strong>No receipts in this window</strong>
+                <p>Purchase receipts will land here when goods arrive.</p>
+              </div>
             </div>
+          ) : (
+            <ul className="store-rpt-feed">
+              {recentPurchases.map((row, index) => {
+                const lines = (row.store_purchase_lines as { qty: number; unit_cost: number }[]) || [];
+                const total = lines.reduce((sum, line) => sum + Number(line.qty) * Number(line.unit_cost), 0);
+                const supplier = (row.store_suppliers as { name?: string } | null)?.name || "Unassigned supplier";
+                return (
+                  <li key={row.id} style={{ ["--i" as string]: index }}>
+                    <div className="store-rpt-feed-icon is-gold" aria-hidden="true">
+                      <i className="fa-solid fa-truck-ramp-box" />
+                    </div>
+                    <div className="store-rpt-feed-copy">
+                      <div className="store-rpt-feed-top">
+                        <strong>{row.number}</strong>
+                        <span>{money(total)}</span>
+                      </div>
+                      <p>{supplier}</p>
+                      <small>{dayLabel(String(row.received_on))}</small>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </section>
       </div>
