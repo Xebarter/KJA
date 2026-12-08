@@ -1,6 +1,6 @@
 import { app, BrowserWindow, shell, session } from "electron";
 import { basename, extname, join } from "node:path";
-import { DESKTOP_COOKIE, NEXT_URL, SESSION_PARTITION } from "../shared/ports";
+import { DESKTOP_COOKIE, DESKTOP_COOKIE_TTL_MS, NEXT_URL, SESSION_PARTITION } from "../shared/ports";
 import { loadAppIcon } from "./icon";
 
 let downloadsHooked = false;
@@ -169,6 +169,8 @@ export async function createDeskWindow(): Promise<BrowserWindow> {
   win.webContents.on("did-navigate-in-page", (_event, url) => paintForUrl(url));
 
   // Cookie can finish while the window exists - do not block construction.
+  // Explicit TTL so the desktop flag survives reopen for at least 5 days.
+  const expirationDate = Math.floor((Date.now() + DESKTOP_COOKIE_TTL_MS) / 1000);
   await Promise.all(
     [NEXT_URL, NEXT_URL.replace("127.0.0.1", "localhost")].map((url) =>
       ses.cookies.set({
@@ -179,6 +181,7 @@ export async function createDeskWindow(): Promise<BrowserWindow> {
         httpOnly: false,
         secure: false,
         sameSite: "lax",
+        expirationDate,
       }),
     ),
   );

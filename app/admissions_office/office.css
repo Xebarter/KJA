@@ -414,9 +414,89 @@
 
 /* Student register: finder */
 
-.ofc-finder { display: grid; gap: 1rem; padding: 1.25rem 1.35rem 1.1rem; border-bottom: 1px solid var(--admin-line); background: linear-gradient(180deg, var(--ofc-soft), rgba(250, 246, 238, 0)); }
-.ofc-finder-top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem; }
+.ofc-finder {
+  display: grid;
+  gap: .85rem;
+  padding: 1.05rem 1.35rem 1rem;
+  border-bottom: 1px solid var(--admin-line);
+  background: linear-gradient(180deg, var(--ofc-soft), rgba(250, 246, 238, 0));
+  scroll-margin-top: calc(var(--kja-desktop-titlebar-height, 0px) + .75rem);
+}
+.ofc-finder-top {
+  position: sticky;
+  top: var(--kja-desktop-titlebar-height, 0px);
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .75rem;
+  margin: -.35rem -0.35rem 0;
+  padding: .35rem;
+  background: color-mix(in srgb, var(--ofc-soft) 92%, #fff);
+  backdrop-filter: blur(8px);
+}
 .ofc-finder-search { position: relative; display: flex; flex: 1 1 380px; gap: .5rem; margin: 0; }
+.ofc-finder-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  height: 44px;
+  padding: 0 .95rem;
+  border: 1px solid var(--ofc-field);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--admin-navy);
+  font: inherit;
+  font-size: .9rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, color .15s ease, box-shadow .15s ease;
+}
+.ofc-finder-toggle:hover {
+  border-color: rgba(25, 35, 43, .28);
+  background: #fffdf8;
+}
+.ofc-finder-toggle:focus-visible {
+  outline: 2px solid rgba(253, 163, 27, .45);
+  outline-offset: 2px;
+}
+.ofc-finder-toggle.is-on,
+.ofc-finder-toggle.has-filters {
+  border-color: color-mix(in srgb, var(--admin-gold) 55%, var(--ofc-field));
+  background: #fff8eb;
+  color: var(--admin-navy);
+}
+.ofc-finder-toggle-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 .35rem;
+  border-radius: 999px;
+  background: var(--admin-navy);
+  color: #fff;
+  font-size: .72rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ofc-finder-panel[hidden] { display: none !important; }
+.ofc-finder-panel { animation: ofc-panel-in .18s ease both; }
+
+/* While searching, clear the chrome above so results sit under the search bar. */
+.ofc-page:has(.ofc-register.is-querying) .admin-hero-lede,
+.ofc-page:has(.ofc-register.is-querying) .ofc-reg-summary {
+  display: none;
+}
+.ofc-page:has(.ofc-register.is-querying) .admin-hero {
+  margin-bottom: .35rem;
+  padding-bottom: .35rem;
+}
+.ofc-page:has(.ofc-register.is-querying) .ofc-reg-results {
+  padding-top: .75rem;
+}
+.ofc-finder.is-querying .ofc-export-bar {
+  display: none;
+}
 .ofc-finder-search > i {
   position: absolute;
   left: .95rem;
@@ -784,6 +864,8 @@
 .ofc-reg-contacts dd a:hover { color: var(--admin-red); }
 
 .ofc-col-status, .ofc-col-house { white-space: nowrap; }
+.ofc-col-left { white-space: nowrap; min-width: 7.5rem; }
+.ofc-col-left small { display: block; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; color: var(--admin-muted); font-size: .76rem; font-weight: 500; }
 .ofc-row-flags { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; }
 .ofc-row-flag {
   display: inline-flex;
@@ -2745,6 +2827,7 @@ a.ofc-fam-class:hover { background: var(--admin-red); color: #fff; }
   .ofc-grid-wide { grid-template-columns: minmax(0, 1fr); }
   .ofc-wizard-pick { grid-template-columns: minmax(0, 1fr); }
   .ofc-reg-table .ofc-col-house { display: none; }
+  .ofc-reg-table .ofc-col-left small { display: none; }
   .ofc-fam-table .ofc-fam-area { display: none; }
   .ofc-cls-table .ofc-col-house { display: table-cell; }
   .ofc-cls-grid .app-detail-side { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; }

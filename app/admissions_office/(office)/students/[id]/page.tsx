@@ -10,7 +10,8 @@ import { loadPeople } from "@/lib/admin-applications";
 import { formatDate, formatDateTime, initials, statusInfo, timeAgo, whatsappLink } from "@/lib/applications";
 import { requireOffice } from "@/lib/office";
 import { studentPhotoUrl } from "@/lib/student-photos";
-import { createClient } from "@/lib/supabase/server";
+import { supabaseConfigured } from "@/lib/supabase/server";
+import { serviceClient } from "@/lib/supabase/service";
 import { StudentPhoto } from "@/components/office/StudentPhoto";
 import {
   OFFICE,
@@ -31,6 +32,7 @@ import {
 import { resolveStudentReview } from "../actions";
 
 export const metadata = { title: "Student" };
+export const dynamic = "force-dynamic";
 
 const TABS = [
   { value: "overview", label: "Overview", icon: "fa-id-card" },
@@ -81,31 +83,70 @@ export default async function StudentPage({
     requestedReturn === `${OFFICE}/students` || requestedReturn.startsWith(`${OFFICE}/students?`)
       ? requestedReturn
       : `${OFFICE}/students`;
-  const supabase = await createClient();
-  if (!supabase) return <OfficeNotice title="Student" heading="Connect Supabase"><p>Add your Supabase keys to <code>.env.local</code>.</p></OfficeNotice>;
 
-  // The student, family, parents, contacts and siblings come back in one request. The access check
-  // runs alongside it; row-level security already limits the register to office staff.
-  const [auth, { data, error }, activityResult, streamResult] = await Promise.all([
-    requireOffice(),
-    supabase
+  if (!supabaseConfigured()) {
+    return (
+      <OfficeNotice title="Student" heading="Connect Supabase">
+        <p>
+          Add your Supabase keys to <code>.env.local</code>.
+        </p>
+      </OfficeNotice>
+    );
+  }
+
+  const auth = await requireOffice();
+  if ("error" in auth) {
+    return (
+      <OfficeNotice title="Student" icon="fa-lock" heading="Not available">
+        <p>{auth.error}</p>
+      </OfficeNotice>
+    );
+  }
+  const { user } = auth;
+  const db = serviceClient() ?? auth.supabase;
+
+  // One packed student+family load, then activity in parallel — no full-register stream scan.
+  const [{ data, error }, activityResult] = await Promise.all([
+    db
       .from("students")
-      .select("*, profile_id, family:families(*, guardians(*), family_contacts(*), students(id, full_name, class_code, stream, status, date_of_birth))")
+      .select(
+        "*, profile_id, family:families(*, guardians(*), family_contacts(*), students(id, full_name, class_code, stream, status, date_of_birth))",
+      )
       .eq("id", id)
       .maybeSingle(),
-    supabase.from("student_activity").select("*").eq("student_id", id).order("created_at", { ascending: false }).limit(200),
-    supabase.from("students").select("stream").not("stream", "is", null).eq("status", "active").limit(2000),
+    db
+      .from("student_activity")
+      .select("id, kind, body, actor_id, created_at")
+      .eq("student_id", id)
+      .order("created_at", { ascending: false })
+      .limit(100),
   ]);
-  if ("error" in auth) return <OfficeNotice title="Student" icon="fa-lock" heading="Not available"><p>{auth.error}</p></OfficeNotice>;
-  const { user } = auth;
   if (error) return <LoadErrorNotice title="Student" message={error.message} fallbackHeading="This student could not be loaded" />;
   if (!data) notFound();
 
   const { family: familyRow, ...studentRow } = data as Student & { profile_id?: string | null; family: FamilyRow | null };
   const student = studentRow as Student & { profile_id?: string | null };
-  const loginProfile = student.profile_id
-    ? await supabase.from("profiles").select("email").eq("id", student.profile_id).maybeSingle()
-    : null;
+  if (auth.campuses.length && student.campus && !auth.campuses.includes(student.campus as (typeof auth.campuses)[number])) {
+    return (
+      <OfficeNotice title="Student" icon="fa-lock" heading="Not available">
+        <p>You can only open students for an assigned campus.</p>
+      </OfficeNotice>
+    );
+  }
+
+  const activity = (activityResult.data || []) as StudentActivity[];
+  const streams = student.stream ? [student.stream] : [];
+  const [loginProfile, appResult, people] = await Promise.all([
+    student.profile_id
+      ? db.from("profiles").select("email").eq("id", student.profile_id).maybeSingle()
+      : Promise.resolve({ data: null as { email?: string | null } | null }),
+    db
+      .from("applications")
+      .select("id, status, created_at, parent_name")
+      .or(`student_id.eq.${id}${student.admitted_from_application ? `,id.eq.${student.admitted_from_application}` : ""}`)
+      .limit(3),
+    loadPeople(db, activity.map((entry) => entry.actor_id)),
+  ]);
   const loginEmail = loginProfile?.data?.email ?? null;
   const family = familyRow;
   const guardians = [...(familyRow?.guardians ?? [])].sort((a, b) => a.relationship.localeCompare(b.relationship));
@@ -113,19 +154,9 @@ export default async function StudentPage({
   const siblings = (familyRow?.students ?? [])
     .filter((sibling) => sibling.id !== id)
     .sort((a, b) => (a.date_of_birth ?? "9999").localeCompare(b.date_of_birth ?? "9999"));
-  const activity = (activityResult.data || []) as StudentActivity[];
-  const streams = [...new Set(((streamResult.data || []) as { stream: string }[]).map((row) => row.stream))];
 
   const photoPath = (student as Student & { photo_path?: string | null }).photo_path ?? null;
   const photoUrl = studentPhotoUrl(id, photoPath);
-  const [appResult, people] = await Promise.all([
-    supabase
-      .from("applications")
-      .select("id, status, created_at, parent_name")
-      .or(`student_id.eq.${id}${student.admitted_from_application ? `,id.eq.${student.admitted_from_application}` : ""}`)
-      .limit(3),
-    loadPeople(supabase, activity.map((entry) => entry.actor_id)),
-  ]);
   const applications = (appResult.data || []) as { id: string; status: string; created_at: string; parent_name: string | null }[];
 
   const age = studentAge(student.date_of_birth);

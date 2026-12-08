@@ -53,6 +53,8 @@ npm run dev
 ## Behaviour
 
 - Sign in with a staff / officer / admin / teacher account (same as the website).
+- Stay signed in for at least **5 days** across reopen: auth cookies persist in the `persist:kja` partition, desktop hint cookies last 5 days, and the shell refreshes the session on launch and after idle. Offline auth grace remains 14 days.
+- **Ops (required for a hard guarantee):** in the Supabase Dashboard → Authentication → Sessions, keep **Time-box user sessions** and **Inactivity timeout** unset, or set each to at least **120 hours** (5 days). Defaults last indefinitely; a shorter project setting will force re-login for desktop and web alike.
 - Sidebar pages prefetch inside the desktop cookie (`kja-desktop=1`) so switches feel instant.
 - After login the proxy warms critical desk data (register, subjects, fee setup, calendar, clubs + expenses/attendance, store catalogue/stock/issues/supply, CMS lists, and recently visited URLs) into SQLite.
 - Offline for a long stretch: cached REST reads keep working; the last auth user is reused for up to 14 days without renewing the JWT; plain table writes go to a local outbox and flush when the network returns. Offline edits patch cached list bodies so pages do not go blank.

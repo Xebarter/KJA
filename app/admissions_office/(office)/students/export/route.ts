@@ -1,6 +1,12 @@
 import { contentDisposition } from "@/lib/download-headers";
 import { requireOffice } from "@/lib/office";
-import { buildStudentsPdf, loadStudentExportPhotos, studentsPdfFileName } from "@/lib/students-pdf";
+import {
+  STUDENTS_PDF_SELECT,
+  buildStudentsPdf,
+  loadSiblingRegister,
+  studentsPdfFileName,
+  type StudentsPdfRow,
+} from "@/lib/students-pdf";
 import { buildStudentsWorkbook, studentsWorkbookFileName } from "@/lib/students-workbook";
 import { className, csvResponse, fetchAll, isUuid, parseStudentFilters, studentsQuery, type DirectoryRow } from "@/lib/students";
 
@@ -15,9 +21,13 @@ const HEADER = [
   "Religion", "Nationality", "Staff child", "Staff category", "Medical notes", "Panadol allowed",
 ];
 
-const SELECT = "*";
+const FULL_SELECT = "*";
 
-async function loadRows(auth: Awaited<ReturnType<typeof requireOffice>> & object, request: Request) {
+async function loadRows(
+  auth: Awaited<ReturnType<typeof requireOffice>> & object,
+  request: Request,
+  select: string,
+) {
   if ("error" in auth) return { error: auth.error } as const;
   const url = new URL(request.url);
   const filters = parseStudentFilters(Object.fromEntries(url.searchParams));
@@ -25,10 +35,10 @@ async function loadRows(auth: Awaited<ReturnType<typeof requireOffice>> & object
   const campusScope = { campuses: auth.campuses };
 
   try {
-    const rows = await fetchAll<DirectoryRow & { photo_path?: string | null }>((from, to) => {
+    const rows = await fetchAll<DirectoryRow & StudentsPdfRow>((from, to) => {
       const query = ids.length
-        ? studentsQuery(auth.supabase, { ...filters, status: "all", q: "" }, SELECT, campusScope).in("id", ids)
-        : studentsQuery(auth.supabase, filters, SELECT, campusScope);
+        ? studentsQuery(auth.supabase, { ...filters, status: "all", q: "" }, select, campusScope).in("id", ids)
+        : studentsQuery(auth.supabase, filters, select, campusScope);
       return query.range(from, to);
     }, 20000);
     return {
@@ -47,7 +57,39 @@ export async function GET(request: Request) {
   if ("error" in auth) return new Response(auth.error, { status: 403 });
   const url = new URL(request.url);
   const format = (url.searchParams.get("format") || "csv").toLowerCase();
-  const loaded = await loadRows(auth, request);
+
+  if (format === "pdf") {
+    const loaded = await loadRows(auth, request, STUDENTS_PDF_SELECT);
+    if ("error" in loaded) return new Response(loaded.error, { status: 500 });
+    const { rows, ids, filters, label } = loaded;
+    let siblings;
+    try {
+      siblings = await loadSiblingRegister(auth.supabase, rows);
+    } catch (error) {
+      return new Response((error as Error).message, { status: 500 });
+    }
+    const bytes = await buildStudentsPdf({
+      title: ids.length ? "Selected students" : "Student register",
+      subtitle: [
+        filters.class ? className(filters.class) : null,
+        filters.stream ? `Stream ${filters.stream}` : null,
+        `${rows.length} pupil${rows.length === 1 ? "" : "s"}`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      rows,
+      siblings,
+    });
+    return new Response(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": contentDisposition(studentsPdfFileName(label)),
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  const loaded = await loadRows(auth, request, FULL_SELECT);
   if ("error" in loaded) return new Response(loaded.error, { status: 500 });
   const { rows, ids, filters, label } = loaded;
 
@@ -61,27 +103,6 @@ export async function GET(request: Request) {
       headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": contentDisposition(studentsWorkbookFileName("export", label)),
-        "Cache-Control": "no-store",
-      },
-    });
-  }
-
-  if (format === "pdf") {
-    const photos = await loadStudentExportPhotos(auth.supabase, rows);
-    const bytes = await buildStudentsPdf({
-      title: ids.length ? "Selected students" : "Student register",
-      subtitle: [
-        filters.class ? className(filters.class) : null,
-        filters.stream ? `Stream ${filters.stream}` : null,
-        `${rows.length} pupil${rows.length === 1 ? "" : "s"}`,
-      ].filter(Boolean).join(" · "),
-      rows,
-      photos,
-    });
-    return new Response(new Uint8Array(bytes), {
-      headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": contentDisposition(studentsPdfFileName(label)),
         "Cache-Control": "no-store",
       },
     });

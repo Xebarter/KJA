@@ -602,19 +602,33 @@ export function ReportsDesk({
                     const card = byPupil.get(pupil.id);
                     const nursery = selected.section === "nursery";
                     const score = scoreLabel(card?.overall_score, nursery);
-                    return (
-                      <li key={pupil.id} className={card ? `is-${card.status}` : ""}>
+                    const open = Boolean(card && linkCards);
+                    const meta = [String(index + 1).padStart(2, "0"), pupil.student_number, sexLabel(pupil.sex)].filter(Boolean).join(" · ");
+                    const body = (
+                      <>
                         <StudentFace id={pupil.id} name={pupil.full_name} photoPath={pupil.photo_path} className="rpt-face" />
                         <span className="rpt-who">
-                          {card && linkCards ? (
-                            <Link href={`${basePath}/${card.id}`}>{pupil.full_name}</Link>
-                          ) : (
-                            <strong>{pupil.full_name}</strong>
-                          )}
-                          <small>{[String(index + 1).padStart(2, "0"), pupil.student_number, sexLabel(pupil.sex)].filter(Boolean).join(" · ")}</small>
+                          <strong>{pupil.full_name}</strong>
+                          <small>{meta}</small>
                         </span>
                         <strong className={score ? "rpt-score" : "rpt-score is-empty"}>{score ?? "-"}</strong>
                         <em className={`rpt-pill${card ? ` is-${card.status}` : ""}`}>{statusLabel(card?.status ?? null)}</em>
+                      </>
+                    );
+                    return (
+                      <li key={pupil.id} className={`${card ? `is-${card.status}` : ""}${open ? " is-open" : ""}`.trim()}>
+                        {open && card ? (
+                          <Link
+                            href={`${basePath}/${card.id}`}
+                            className="rpt-roll-link"
+                            prefetch
+                            aria-label={`Open report card for ${pupil.full_name}`}
+                          >
+                            {body}
+                          </Link>
+                        ) : (
+                          body
+                        )}
                       </li>
                     );
                   })}

@@ -181,9 +181,14 @@ function renderRegister({
         title="Students"
         description="Every pupil on the KJA register. Search by name, number, family or parent phone, then open a record or select several to update them together."
         actions={
-          <Link className="admin-hero-btn is-primary" href={`${OFFICE}/students/new`}>
-            <i className="fa-solid fa-user-plus" aria-hidden="true" /> Enrol a student
-          </Link>
+          <>
+            <Link className="admin-hero-btn" href={`${OFFICE}/students/archived`}>
+              <i className="fa-solid fa-box-archive" aria-hidden="true" /> Archived
+            </Link>
+            <Link className="admin-hero-btn is-primary" href={`${OFFICE}/students/new`}>
+              <i className="fa-solid fa-user-plus" aria-hidden="true" /> Enrol a student
+            </Link>
+          </>
         }
       />
 

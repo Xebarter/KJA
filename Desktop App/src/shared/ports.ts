@@ -8,6 +8,9 @@ export const NEXT_URL = `http://127.0.0.1:${NEXT_PORT}`;
 export const DESKTOP_COOKIE = "kja-desktop=1";
 export const SESSION_PARTITION = "persist:kja";
 
+/** Minimum stay-signed-in window for Staff Desktop (matches web DESKTOP_SESSION_MIN_SECONDS). */
+export const DESKTOP_SESSION_MIN_MS = 5 * 24 * 60 * 60 * 1000;
+
 /** Cache is fresh for this long; older entries still serve immediately then refresh. */
 export const CACHE_FRESH_MS = 30_000;
 
@@ -16,6 +19,9 @@ export const CACHE_FRESH_MS = 30_000;
  * Staff desks stay usable for a long stretch after disconnect; online refresh still required to renew.
  */
 export const OFFLINE_AUTH_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** Persist the desktop chrome flag across reopen (aligned with offline auth grace). */
+export const DESKTOP_COOKIE_TTL_MS = OFFLINE_AUTH_GRACE_MS;
 
 /** Skip caching response bodies larger than this (large marksheets / directories). */
 export const MAX_CACHE_BYTES = 8 * 1024 * 1024;

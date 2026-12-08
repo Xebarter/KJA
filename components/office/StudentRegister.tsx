@@ -11,6 +11,7 @@ import { StudentPhoto } from "@/components/office/StudentPhoto";
 import { StudentsImportDialog } from "@/components/office/StudentsImportDialog";
 import { filenameFromDisposition, saveClientDownload } from "@/lib/client-download";
 import {
+  FORMER_STATUSES,
   HOUSES,
   OFFICE,
   PAGE_SIZES,
@@ -28,11 +29,18 @@ import {
 } from "@/lib/students";
 import { CAMPUS_OPTIONS, formatDate } from "@/lib/applications";
 
-function activeFilters(filters: StudentFilters) {
+export type RegisterVariant = "active" | "archived";
+
+function activeFilters(filters: StudentFilters, variant: RegisterVariant) {
+  const defaultStatus = variant === "archived" ? "former" : "active";
   const pills: { key: string; label: string; changes: Partial<StudentFilters> }[] = [];
   if (filters.q) pills.push({ key: "q", label: `Search: “${filters.q}”`, changes: { q: "" } });
-  if (filters.status !== "active") {
-    pills.push({ key: "status", label: filters.status === "all" ? "Any status" : `Status: ${studentStatusInfo(filters.status).label}`, changes: { status: "active" } });
+  if (filters.status !== defaultStatus) {
+    const statusLabel =
+      filters.status === "all" ? "Any status"
+      : filters.status === "former" ? "All archived"
+      : `Status: ${studentStatusInfo(filters.status).label}`;
+    pills.push({ key: "status", label: statusLabel, changes: { status: defaultStatus } });
   }
   if (filters.section) pills.push({ key: "section", label: `Section: ${SECTIONS.find((entry) => entry.value === filters.section)?.label ?? filters.section}`, changes: { section: "", class: "" } });
   if (filters.class) pills.push({ key: "class", label: `Class: ${className(filters.class)}`, changes: { class: "" } });
@@ -136,34 +144,67 @@ function StudentExportBar({
   );
 }
 
-const CLEARED: Partial<StudentFilters> = {
-  q: "",
-  status: "active",
-  section: "",
-  class: "",
-  stream: "",
-  campus: "",
-  house: "",
-  sex: "",
-  staff: false,
-  medical: false,
-  review: false,
-};
+function clearedFilters(variant: RegisterVariant): Partial<StudentFilters> {
+  return {
+    q: "",
+    status: variant === "archived" ? "former" : "active",
+    section: "",
+    class: "",
+    stream: "",
+    campus: "",
+    house: "",
+    sex: "",
+    staff: false,
+    medical: false,
+    review: false,
+  };
+}
 
-export function StudentFinder({ filters, streams, campuses }: { filters: StudentFilters; streams: string[]; campuses: string[] }) {
+function advancedFilterCount(filters: StudentFilters, variant: RegisterVariant) {
+  const defaultStatus = variant === "archived" ? "former" : "active";
+  return [
+    filters.status !== defaultStatus,
+    Boolean(filters.section),
+    Boolean(filters.class),
+    Boolean(filters.stream),
+    Boolean(filters.campus),
+    Boolean(filters.house),
+    Boolean(filters.sex),
+  ].filter(Boolean).length;
+}
+
+export function StudentFinder({
+  filters,
+  streams,
+  campuses,
+  basePath = `${OFFICE}/students`,
+  variant = "active",
+}: {
+  filters: StudentFilters;
+  streams: string[];
+  campuses: string[];
+  basePath?: string;
+  variant?: RegisterVariant;
+}) {
   const router = useRouter();
   const [q, setQ] = useState(filters.q);
   // Local copy so selects update immediately; the table follows once the server catches up.
   const [draft, setDraft] = useState(filters);
   const [pending, startTransition] = useTransition();
+  const initialAdvanced = advancedFilterCount(filters, variant);
+  const [filtersOpen, setFiltersOpen] = useState(initialAdvanced > 0);
   // The search last sent to the server, so late results don't overwrite what is being typed.
   const pushed = useRef(filters.q);
   const draftRef = useRef(draft);
+  const finderRef = useRef<HTMLDivElement>(null);
+  const broughtIntoView = useRef(false);
   draftRef.current = draft;
+  const archived = variant === "archived";
 
   useEffect(() => {
     setDraft(filters);
-  }, [filters]);
+    if (advancedFilterCount(filters, variant) > 0) setFiltersOpen(true);
+  }, [filters, variant]);
 
   useEffect(() => {
     if (filters.q === pushed.current) return;
@@ -171,13 +212,32 @@ export function StudentFinder({ filters, streams, campuses }: { filters: Student
     setQ(filters.q);
   }, [filters.q]);
 
+  useEffect(() => {
+    const root = finderRef.current?.closest(".ofc-register");
+    if (!root) return;
+    root.classList.toggle("is-querying", q.trim().length > 0);
+    return () => root.classList.remove("is-querying");
+  }, [q]);
+
+  const bringFinderIntoView = () => {
+    if (broughtIntoView.current) return;
+    const node = finderRef.current;
+    if (!node) return;
+    const top = node.getBoundingClientRect().top;
+    // Only nudge when the search sits below the fold of useful space.
+    if (top > 96) {
+      broughtIntoView.current = true;
+      node.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
+  };
+
   const go = (changes: Partial<StudentFilters>) => {
     const next = { ...draftRef.current, q: q.trim(), ...changes };
     setDraft(next);
     pushed.current = next.q;
     if (changes.q !== undefined) setQ(changes.q);
     startTransition(() => {
-      router.push(studentFilterHref(next, {}), { scroll: false });
+      router.push(studentFilterHref(next, {}, basePath), { scroll: false });
     });
   };
 
@@ -189,23 +249,34 @@ export function StudentFinder({ filters, streams, campuses }: { filters: Student
       const next = { ...draftRef.current, q: needle };
       setDraft(next);
       startTransition(() => {
-        router.replace(studentFilterHref(next, {}), { scroll: false });
+        router.replace(studentFilterHref(next, {}, basePath), { scroll: false });
       });
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [q, router]);
+  }, [q, router, basePath]);
 
   const live = { ...draft, q: q.trim() };
-  const pills = activeFilters(live);
+  const pills = activeFilters(live, variant);
+  const advancedCount = advancedFilterCount(live, variant);
   const streamOptions = [...new Set([...STREAMS, ...streams])].sort();
   const campusOptions = [...campuses].sort((a, b) => a.localeCompare(b));
   const exportHref = studentFilterHref(live, { page: 1 }, `${OFFICE}/students/export`);
   const sheetHref = studentFilterHref(live, { page: 1 }, `${OFFICE}/students/sheet`);
+  const statusOptions = archived
+    ? [
+        { value: "former", label: "All archived" },
+        ...STUDENT_STATUSES.filter((status) => (FORMER_STATUSES as readonly string[]).includes(status.value)),
+      ]
+    : [
+        ...STUDENT_STATUSES.map((status) => ({ value: status.value, label: status.label })),
+        { value: "all", label: "Any status" },
+      ];
 
   return (
-    <div className={`ofc-finder${pending ? " is-pending" : ""}`}>
-      <StudentExportBar exportHref={exportHref} sheetHref={sheetHref} disabled={pending} />
-
+    <div
+      ref={finderRef}
+      className={`ofc-finder${pending ? " is-pending" : ""}${filtersOpen ? " is-filters-open" : ""}${live.q ? " is-querying" : ""}`}
+    >
       <div className="ofc-finder-top">
         <form
           className={`ofc-finder-search${pending ? " is-searching" : ""}`}
@@ -221,7 +292,12 @@ export function StudentFinder({ filters, streams, campuses }: { filters: Student
             id="student-search"
             type="search"
             value={q}
-            onChange={(event) => setQ(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setQ(next);
+              if (next.trim()) bringFinderIntoView();
+            }}
+            onFocus={bringFinderIntoView}
             onKeyDown={(event) => {
               if (event.key === "Escape" && q) {
                 event.preventDefault();
@@ -246,62 +322,78 @@ export function StudentFinder({ filters, streams, campuses }: { filters: Student
             {PAGE_SIZES.map((size) => <option key={size} value={size}>{size} rows</option>)}
           </select>
         </label>
+        <button
+          type="button"
+          className={`ofc-finder-toggle${filtersOpen ? " is-on" : ""}${advancedCount ? " has-filters" : ""}`}
+          aria-expanded={filtersOpen}
+          aria-controls="student-register-filters"
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
+          <i className={`fa-solid ${filtersOpen ? "fa-chevron-up" : "fa-sliders"}`} aria-hidden="true" />
+          Filters
+          {advancedCount ? <span className="ofc-finder-toggle-count">{advancedCount}</span> : null}
+        </button>
       </div>
 
-      <div className="ofc-finder-grid">
-        <label className="ofc-finder-field">
-          <span>Status</span>
-          <select value={draft.status} onChange={(event) => go({ status: event.target.value })}>
-            {STUDENT_STATUSES.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}
-            <option value="all">Any status</option>
-          </select>
-        </label>
-        <label className="ofc-finder-field">
-          <span>Section</span>
-          <select value={draft.section} onChange={(event) => go({ section: event.target.value, class: "" })}>
-            <option value="">Nursery and primary</option>
-            {SECTIONS.map((section) => <option key={section.value} value={section.value}>{section.label}</option>)}
-          </select>
-        </label>
-        <label className="ofc-finder-field">
-          <span>Class</span>
-          <select value={draft.class} onChange={(event) => go({ class: event.target.value })}>
-            <option value="">Every class</option>
-            {SCHOOL_CLASSES.filter((entry) => !draft.section || entry.section === draft.section).map((entry) => (
-              <option key={entry.code} value={entry.code}>{entry.name} ({entry.code})</option>
-            ))}
-          </select>
-        </label>
-        <label className="ofc-finder-field">
-          <span>Stream</span>
-          <select value={draft.stream} onChange={(event) => go({ stream: event.target.value })}>
-            <option value="">Any stream</option>
-            {streamOptions.map((stream) => <option key={stream} value={stream}>Stream {stream}</option>)}
-          </select>
-        </label>
-        <label className="ofc-finder-field">
-          <span>Campus</span>
-          <select value={draft.campus} onChange={(event) => go({ campus: event.target.value })}>
-            <option value="">All campuses</option>
-            {campusOptions.map((campus) => <option key={campus} value={campus}>{campus}</option>)}
-          </select>
-        </label>
-        <label className="ofc-finder-field">
-          <span>House</span>
-          <select value={draft.house} onChange={(event) => go({ house: event.target.value })}>
-            <option value="">Any house</option>
-            {HOUSES.map((house) => <option key={house} value={house}>{house}</option>)}
-            <option value="none">No house</option>
-          </select>
-        </label>
-        <label className="ofc-finder-field">
-          <span>Sex</span>
-          <select value={draft.sex} onChange={(event) => go({ sex: event.target.value })}>
-            <option value="">Boys and girls</option>
-            <option value="M">Boys</option>
-            <option value="F">Girls</option>
-          </select>
-        </label>
+      <div
+        id="student-register-filters"
+        className="ofc-finder-panel"
+        hidden={!filtersOpen}
+      >
+        <div className="ofc-finder-grid">
+          <label className="ofc-finder-field">
+            <span>Status</span>
+            <select value={draft.status} onChange={(event) => go({ status: event.target.value })}>
+              {statusOptions.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}
+            </select>
+          </label>
+          <label className="ofc-finder-field">
+            <span>Section</span>
+            <select value={draft.section} onChange={(event) => go({ section: event.target.value, class: "" })}>
+              <option value="">Nursery and primary</option>
+              {SECTIONS.map((section) => <option key={section.value} value={section.value}>{section.label}</option>)}
+            </select>
+          </label>
+          <label className="ofc-finder-field">
+            <span>Class</span>
+            <select value={draft.class} onChange={(event) => go({ class: event.target.value })}>
+              <option value="">Every class</option>
+              {SCHOOL_CLASSES.filter((entry) => !draft.section || entry.section === draft.section).map((entry) => (
+                <option key={entry.code} value={entry.code}>{entry.name} ({entry.code})</option>
+              ))}
+            </select>
+          </label>
+          <label className="ofc-finder-field">
+            <span>Stream</span>
+            <select value={draft.stream} onChange={(event) => go({ stream: event.target.value })}>
+              <option value="">Any stream</option>
+              {streamOptions.map((stream) => <option key={stream} value={stream}>Stream {stream}</option>)}
+            </select>
+          </label>
+          <label className="ofc-finder-field">
+            <span>Campus</span>
+            <select value={draft.campus} onChange={(event) => go({ campus: event.target.value })}>
+              <option value="">All campuses</option>
+              {campusOptions.map((campus) => <option key={campus} value={campus}>{campus}</option>)}
+            </select>
+          </label>
+          <label className="ofc-finder-field">
+            <span>House</span>
+            <select value={draft.house} onChange={(event) => go({ house: event.target.value })}>
+              <option value="">Any house</option>
+              {HOUSES.map((house) => <option key={house} value={house}>{house}</option>)}
+              <option value="none">No house</option>
+            </select>
+          </label>
+          <label className="ofc-finder-field">
+            <span>Sex</span>
+            <select value={draft.sex} onChange={(event) => go({ sex: event.target.value })}>
+              <option value="">Boys and girls</option>
+              <option value="M">Boys</option>
+              <option value="F">Girls</option>
+            </select>
+          </label>
+        </div>
       </div>
 
       {pills.length ? (
@@ -317,12 +409,14 @@ export function StudentFinder({ filters, streams, campuses }: { filters: Student
             ))}
           </ul>
           {pills.length > 1 ? (
-            <button type="button" className="ofc-finder-clear" onClick={() => { setQ(""); go(CLEARED); }}>
+            <button type="button" className="ofc-finder-clear" onClick={() => { setQ(""); go(clearedFilters(variant)); }}>
               Clear all
             </button>
           ) : null}
         </div>
       ) : null}
+
+      <StudentExportBar exportHref={exportHref} sheetHref={sheetHref} disabled={pending} />
     </div>
   );
 }
@@ -340,6 +434,8 @@ export type RegisterRow = {
   house: string | null;
   campus: string | null;
   status: string;
+  left_on?: string | null;
+  left_reason?: string | null;
   staff_child: boolean;
   medical_notes: string | null;
   needs_review: boolean;
@@ -364,7 +460,19 @@ const BULK_LABELS: Record<BulkKind, string> = {
   status: "Change status",
 };
 
-export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows: RegisterRow[]; exportHref: string; sheetHref: string; returnHref: string }) {
+export function StudentTable({
+  rows,
+  exportHref,
+  sheetHref,
+  returnHref,
+  variant = "active",
+}: {
+  rows: RegisterRow[];
+  exportHref: string;
+  sheetHref: string;
+  returnHref: string;
+  variant?: RegisterVariant;
+}) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [kind, setKind] = useState<BulkKind>("class_code");
@@ -375,9 +483,10 @@ export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows
   const { result, setResult, pending, run } = useOfficeAction();
   const ids = useMemo(() => rows.map((row) => row.id), [rows]);
   useEffect(() => setSelected((current) => new Set([...current].filter((id) => ids.includes(id)))), [ids]);
+  const archived = variant === "archived";
 
   const all = rows.length > 0 && selected.size === rows.length;
-  const archivableCount = rows.filter((row) => selected.has(row.id) && row.status === "active").length;
+  const archivableCount = archived ? 0 : rows.filter((row) => selected.has(row.id) && row.status === "active").length;
   const toggle = (id: string) => setSelected((current) => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id);
@@ -409,6 +518,12 @@ export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows
 
   const joinIds = (href: string) => `${href}${href.includes("?") ? "&" : "?"}ids=${[...selected].join(",")}`;
   const studentHref = (id: string) => `${OFFICE}/students/${id}?from=${encodeURIComponent(returnHref)}`;
+
+  // Warm detail routes so row clicks (router.push) feel instant.
+  useEffect(() => {
+    for (const row of rows) router.prefetch(studentHref(row.id));
+  }, [rows, returnHref, router]);
+
   const exportSelected = joinIds(exportHref);
   const editSelected = joinIds(sheetHref);
   const exportBusy = Boolean(exportJob);
@@ -432,9 +547,11 @@ export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows
         <button type="button" className="app-link-btn" disabled={exportBusy} onClick={() => void runExport("sheet", sheetHref)}>
           <i className={`fa-solid ${exportJob === "sheet" ? "fa-spinner fa-spin" : "fa-file-arrow-down"}`} aria-hidden="true" /> Download for edit
         </button>
-        <button type="button" className="app-link-btn" onClick={() => setImportOpen(true)}>
-          <i className="fa-solid fa-file-arrow-up" aria-hidden="true" /> Upload Changes
-        </button>
+        {!archived ? (
+          <button type="button" className="app-link-btn" onClick={() => setImportOpen(true)}>
+            <i className="fa-solid fa-file-arrow-up" aria-hidden="true" /> Upload Changes
+          </button>
+        ) : null}
       </div>
       {selected.size ? (
         <div className="app-bulk ofc-bulk ofc-student-bulk" role="region" aria-label="Bulk actions" aria-live="polite">
@@ -468,16 +585,18 @@ export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows
             </button>
           </div>
           <div className="ofc-bulk-utility">
-            <button
-              type="button"
-              className="app-link-btn ofc-bulk-archive"
-              disabled={!archivableCount || pending || exportBusy}
-              onClick={() => void archiveSelected()}
-              aria-label={`Archive ${archivableCount} active student${archivableCount === 1 ? "" : "s"}`}
-            >
-              <i className="fa-solid fa-box-archive" aria-hidden="true" /> Archive
-              <span className="ofc-bulk-archive-count">{archivableCount}</span>
-            </button>
+            {!archived ? (
+              <button
+                type="button"
+                className="app-link-btn ofc-bulk-archive"
+                disabled={!archivableCount || pending || exportBusy}
+                onClick={() => void archiveSelected()}
+                aria-label={`Archive ${archivableCount} active student${archivableCount === 1 ? "" : "s"}`}
+              >
+                <i className="fa-solid fa-box-archive" aria-hidden="true" /> Archive
+                <span className="ofc-bulk-archive-count">{archivableCount}</span>
+              </button>
+            ) : null}
             <button type="button" className="app-link-btn app-bulk-close ofc-bulk-clear" onClick={() => setSelected(new Set())} aria-label="Clear selection">
               <i className="fa-solid fa-xmark" aria-hidden="true" />
             </button>
@@ -494,9 +613,9 @@ export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows
         active={pending || exportBusy}
         label={pending ? "Updating students" : exportJob ? EXPORT_JOB[exportJob].label : "Preparing export"}
       />
-      <StudentsImportDialog open={importOpen} onClose={() => setImportOpen(false)} />
+      {!archived ? <StudentsImportDialog open={importOpen} onClose={() => setImportOpen(false)} /> : null}
       <div className="ofc-table-scroll">
-        <table className={`app-table ofc-table ofc-reg-table${pending ? " is-busy" : ""}`}>
+        <table className={`app-table ofc-table ofc-reg-table${pending ? " is-busy" : ""}${archived ? " is-archived" : ""}`}>
           <thead>
             <tr>
               <th className="app-col-check">
@@ -513,6 +632,7 @@ export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows
               <th className="ofc-col-parents">Parents</th>
               <th className="ofc-col-house">House</th>
               <th>Status</th>
+              {archived ? <th className="ofc-col-left">Left on</th> : null}
               <th className="ofc-col-go"><span className="visually-hidden">Open</span></th>
             </tr>
           </thead>
@@ -527,6 +647,8 @@ export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows
                 <tr
                   key={row.id}
                   className={selected.has(row.id) ? "is-selected" : ""}
+                  onMouseEnter={() => router.prefetch(studentHref(row.id))}
+                  onFocusCapture={() => router.prefetch(studentHref(row.id))}
                   onClick={(event) => {
                     if ((event.target as HTMLElement).closest("a, button, input, label")) return;
                     router.push(studentHref(row.id));
@@ -602,6 +724,18 @@ export function StudentTable({ rows, exportHref, sheetHref, returnHref }: { rows
                       </span>
                     ) : null}
                   </td>
+                  {archived ? (
+                    <td className="ofc-col-left" title={row.left_reason || undefined}>
+                      {row.left_on ? (
+                        <>
+                          <span>{formatDate(row.left_on)}</span>
+                          {row.left_reason ? <small>{row.left_reason}</small> : null}
+                        </>
+                      ) : (
+                        <span className="app-muted">–</span>
+                      )}
+                    </td>
+                  ) : null}
                   <td className="ofc-col-go" aria-hidden="true"><i className="fa-solid fa-chevron-right" /></td>
                 </tr>
               );

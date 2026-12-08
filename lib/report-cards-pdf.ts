@@ -58,6 +58,7 @@ export type StreamReportActivity = {
 export type StreamReportCard = {
   id: string;
   student_id: string;
+  term_id?: string | null;
   photo_path: string | null;
   pupil_name: string;
   student_number: string | null;
@@ -387,6 +388,7 @@ export async function loadStreamReportCards(
       return {
         id: card.id,
         student_id: card.student_id,
+        term_id: input.termId,
         photo_path: pupil?.photo_path || null,
         pupil_name: pupil?.full_name || "Pupil",
         student_number: pupil?.student_number || null,
@@ -572,6 +574,7 @@ export async function loadReportCardsByIds(
       mapped.push({
         id: card.id,
         student_id: card.student_id,
+        term_id: card.term_id,
         photo_path: pupil?.photo_path || null,
         pupil_name: pupil?.full_name || "Pupil",
         student_number: pupil?.student_number || null,

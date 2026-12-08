@@ -151,8 +151,15 @@ export const STUDENT_STATUSES: { value: StudentStatus; label: string; tone: stri
   { value: "left", label: "Left", tone: "closed", icon: "fa-person-walking-arrow-right" },
 ];
 
+/** Pupils no longer on the active register (archived / leavers). */
+export const FORMER_STATUSES = ["graduated", "transferred", "withdrawn", "left"] as const satisfies readonly StudentStatus[];
+
 export function isStudentStatus(value: string): value is StudentStatus {
   return STUDENT_STATUSES.some((status) => status.value === value);
+}
+
+export function isFormerStatus(value: string): value is (typeof FORMER_STATUSES)[number] {
+  return (FORMER_STATUSES as readonly string[]).includes(value);
 }
 
 export function studentStatusInfo(value: string | null | undefined) {
@@ -341,6 +348,7 @@ export const STUDENT_SORTS = [
   { value: "number", label: "Student number" },
   { value: "newest", label: "Newest enrolments" },
   { value: "age", label: "Youngest first" },
+  { value: "left", label: "Date left" },
 ] as const;
 
 export const PAGE_SIZES = [25, 50, 100] as const;
@@ -369,15 +377,24 @@ export function pick(params: Params, key: string) {
   return ((Array.isArray(value) ? value[0] : value) ?? "").trim();
 }
 
-export function parseStudentFilters(params: Params): StudentFilters {
+export function isArchivedStudentsPath(base: string) {
+  return /\/students\/archived(?:\/|$|\?)/.test(base) || base.endsWith("/students/archived");
+}
+
+export function parseStudentFilters(
+  params: Params,
+  defaults: { status?: string; sort?: StudentFilters["sort"] } = {},
+): StudentFilters {
   const status = pick(params, "status");
   const section = pick(params, "section");
   const cls = pick(params, "class");
   const sex = pick(params, "sex");
   const size = Number(pick(params, "size"));
+  const fallbackStatus = defaults.status ?? "active";
+  const fallbackSort = defaults.sort ?? "class";
   return {
     q: pick(params, "q").slice(0, 80),
-    status: status === "all" || isStudentStatus(status) ? status : "active",
+    status: status === "all" || status === "former" || isStudentStatus(status) ? status : fallbackStatus,
     section: SECTIONS.some((entry) => entry.value === section) ? section : "",
     class: isClassCode(cls) ? cls : "",
     stream: pick(params, "stream").slice(0, 20),
@@ -387,7 +404,7 @@ export function parseStudentFilters(params: Params): StudentFilters {
     staff: pick(params, "staff") === "1",
     medical: pick(params, "medical") === "1",
     review: pick(params, "review") === "1",
-    sort: STUDENT_SORTS.find((option) => option.value === pick(params, "sort"))?.value ?? "class",
+    sort: STUDENT_SORTS.find((option) => option.value === pick(params, "sort"))?.value ?? fallbackSort,
     size: PAGE_SIZES.includes(size as (typeof PAGE_SIZES)[number]) ? size : 50,
     page: Math.max(1, Number.parseInt(pick(params, "page"), 10) || 1),
   };
@@ -395,9 +412,12 @@ export function parseStudentFilters(params: Params): StudentFilters {
 
 export function studentFilterHref(filters: StudentFilters, changes: Partial<StudentFilters>, base = `${OFFICE}/students`) {
   const next = { ...filters, page: 1, ...changes };
+  const archived = isArchivedStudentsPath(base);
+  const defaultStatus = archived ? "former" : "active";
+  const defaultSort = archived ? "left" : "class";
   const params = new URLSearchParams();
   if (next.q) params.set("q", next.q);
-  if (next.status !== "active") params.set("status", next.status);
+  if (next.status !== defaultStatus) params.set("status", next.status);
   if (next.section) params.set("section", next.section);
   if (next.class) params.set("class", next.class);
   if (next.stream) params.set("stream", next.stream);
@@ -407,7 +427,7 @@ export function studentFilterHref(filters: StudentFilters, changes: Partial<Stud
   if (next.staff) params.set("staff", "1");
   if (next.medical) params.set("medical", "1");
   if (next.review) params.set("review", "1");
-  if (next.sort !== "class") params.set("sort", next.sort);
+  if (next.sort !== defaultSort) params.set("sort", next.sort);
   if (next.size !== 50) params.set("size", String(next.size));
   if (next.page > 1) params.set("page", String(next.page));
   const query = params.toString();
@@ -468,7 +488,8 @@ export function studentsQuery(
   options: { count?: "exact"; head?: boolean; campuses?: readonly string[] } = {},
 ) {
   let query = supabase.from("student_directory").select(columns, options.count ? { count: options.count, head: options.head } : {});
-  if (filters.status !== "all") query = query.eq("status", filters.status);
+  if (filters.status === "former") query = query.in("status", [...FORMER_STATUSES]);
+  else if (filters.status !== "all") query = query.eq("status", filters.status);
   if (filters.section) query = query.eq("section", filters.section);
   if (filters.class) query = query.eq("class_code", filters.class);
   if (filters.stream) query = query.eq("stream", filters.stream);
@@ -494,6 +515,11 @@ export function studentsQuery(
         .order("id", { ascending: true });
     case "age":
       return query.order("date_of_birth", { ascending: false, nullsFirst: false }).order("id", { ascending: true });
+    case "left":
+      return query
+        .order("left_on", { ascending: false, nullsFirst: false })
+        .order("full_name", { ascending: true })
+        .order("id", { ascending: true });
     default:
       return query
         .order("class_order", { ascending: true, nullsFirst: false })
@@ -658,6 +684,54 @@ export async function loadStudentRegisterTiles(
   };
   writeTileCache(key, fallback);
   return fallback;
+}
+
+export type FormerStatusCounts = {
+  total: number;
+  graduated: number;
+  transferred: number;
+  withdrawn: number;
+  left: number;
+};
+
+/** Outcome tallies for the Archived students page (all non-active pupils). */
+export async function loadFormerStatusCounts(
+  supabase: SupabaseClient,
+  scope: Omit<StudentTileScope, "status">,
+): Promise<FormerStatusCounts> {
+  const base: StudentFilters = {
+    q: "",
+    status: "former",
+    section: scope.section || "",
+    class: scope.class || "",
+    stream: scope.stream || "",
+    campus: scope.campus || "",
+    house: scope.house || "",
+    sex: "",
+    staff: false,
+    medical: false,
+    review: false,
+    sort: "left",
+    size: 50,
+    page: 1,
+  };
+  const campusScope = { campuses: scope.campuses };
+  const tally = (status: string) =>
+    studentsQuery(supabase, { ...base, status }, "id", { count: "exact", head: true, ...campusScope });
+  const [total, graduated, transferred, withdrawn, left] = await Promise.all([
+    tally("former"),
+    tally("graduated"),
+    tally("transferred"),
+    tally("withdrawn"),
+    tally("left"),
+  ]);
+  return {
+    total: exactCount(total.count),
+    graduated: exactCount(graduated.count),
+    transferred: exactCount(transferred.count),
+    withdrawn: exactCount(withdrawn.count),
+    left: exactCount(left.count),
+  };
 }
 
 /** Undici / proxy blips right after Desktop login often surface as this exact message. */

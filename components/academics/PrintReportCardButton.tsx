@@ -182,13 +182,45 @@ export function PrintReportCardButton({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
+  const prefetchAbortRef = useRef<AbortController | null>(null);
+  const prefetchedHtml = useRef<string | null>(null);
   const previewUrl = useRef<string | null>(null);
   const savedTimerRef = useRef<number | null>(null);
 
   const effectiveZoom = zoomMode === "fit" ? fitZoom : manualZoom;
   const isPdfPreview = Boolean(preview && !preview.html && preview.url);
+  const sheetHref = href.replace(/\/pdf(?=([?#]|$))/, "/sheet");
 
   useEffect(() => setMounted(true), []);
+
+  // Warm the HTML sheet while the card page is open so Print Studio opens immediately.
+  useEffect(() => {
+    prefetchAbortRef.current?.abort();
+    prefetchedHtml.current = null;
+    const controller = new AbortController();
+    prefetchAbortRef.current = controller;
+    void (async () => {
+      try {
+        const response = await fetch(sheetHref, {
+          credentials: "same-origin",
+          redirect: "follow",
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const type = response.headers.get("content-type") || "";
+        if (/pdf/i.test(type)) return;
+        prefetchedHtml.current = await response.text();
+      } catch {
+        // Prefetch is best-effort; openStudio will fetch again if needed.
+      } finally {
+        if (prefetchAbortRef.current === controller) prefetchAbortRef.current = null;
+      }
+    })();
+    return () => {
+      controller.abort();
+      if (prefetchAbortRef.current === controller) prefetchAbortRef.current = null;
+    };
+  }, [sheetHref]);
 
   const revokePreviewUrl = useCallback(() => {
     if (previewUrl.current) {
@@ -221,6 +253,7 @@ export function PrintReportCardButton({
     return () => {
       abortRef.current?.abort();
       downloadAbortRef.current?.abort();
+      prefetchAbortRef.current?.abort();
       if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
       revokePreviewUrl();
     };
@@ -323,6 +356,16 @@ export function PrintReportCardButton({
   }, [open, preview, closeStudio, printPreview, zoomIn, zoomOut, resetFit]);
 
   const loadSheet = useCallback(async () => {
+    const warm = prefetchedHtml.current;
+    if (warm) {
+      revokePreviewUrl();
+      setLoading(false);
+      setError(null);
+      setNotice(null);
+      setPreview({ url: "", blob: null, html: injectPreviewStyle(warm) });
+      return;
+    }
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -330,7 +373,6 @@ export function PrintReportCardButton({
     setError(null);
     setNotice(null);
     try {
-      const sheetHref = href.replace(/\/pdf(?=([?#]|$))/, "/sheet");
       const response = await fetch(sheetHref, {
         credentials: "same-origin",
         redirect: "follow",
@@ -351,6 +393,7 @@ export function PrintReportCardButton({
       }
       revokePreviewUrl();
       const rawHtml = await response.text();
+      prefetchedHtml.current = rawHtml;
       setPreview({ url: "", blob: null, html: injectPreviewStyle(rawHtml) });
     } catch (caught) {
       if (controller.signal.aborted) return;
@@ -359,7 +402,7 @@ export function PrintReportCardButton({
       if (abortRef.current === controller) abortRef.current = null;
       setLoading(false);
     }
-  }, [href, revokePreviewUrl]);
+  }, [sheetHref, revokePreviewUrl]);
 
   function openStudio() {
     setZoomMode("fit");

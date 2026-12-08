@@ -17,6 +17,7 @@ import { serviceClient } from "@/lib/supabase/service";
 import { supabaseConfigured } from "@/lib/supabase/server";
 
 export const metadata = { title: "Report card" };
+export const dynamic = "force-dynamic";
 
 type Mate = {
   id: string;
@@ -59,64 +60,66 @@ export default async function AdmissionsReportCardPage({ params }: { params: Pro
   }
 
   const db = serviceClient() ?? auth.supabase;
-  const { data: card, error } = await db.from("report_cards").select("*, fee_terms(label, year)").eq("id", id).maybeSingle();
-  if (error) {
-    return <LoadErrorNotice title="Report card" message={error.message} fallbackHeading="Could not open this report card" />;
-  }
-  if (!card) notFound();
 
-  if (auth.campuses.length && card.campus && !auth.campuses.includes(card.campus)) {
-    return (
-      <OfficeNotice title="Report card" icon="fa-lock" heading="Not available">
-        <p>You can only open report cards for an assigned campus.</p>
-      </OfficeNotice>
-    );
-  }
-
-  const nursery = classSection(card.class_code) === "nursery";
-
-  let reportCard: Awaited<ReturnType<typeof loadReportCardsByIds>>[number] | undefined;
-  let matesQuery: { data: Mate[] | null; error: { message: string } | null };
+  // One packed load for the sheet, then mates + photo in parallel — avoid a second full card fetch.
+  let sheet: Awaited<ReturnType<typeof loadReportCardsByIds>>[number];
+  let mates: Mate[];
+  let photos: Map<string, Uint8Array>;
   try {
-    [reportCard, matesQuery] = await Promise.all([
-      loadReportCardsByIds(db, { cardIds: [id] }).then((cards) => cards[0]),
-      card.class_code
+    const cards = await loadReportCardsByIds(db, { cardIds: [id] });
+    const loaded = cards[0];
+    if (!loaded) notFound();
+    if (auth.campuses.length && loaded.campus && !auth.campuses.includes(loaded.campus as (typeof auth.campuses)[number])) {
+      return (
+        <OfficeNotice title="Report card" icon="fa-lock" heading="Not available">
+          <p>You can only open report cards for an assigned campus.</p>
+        </OfficeNotice>
+      );
+    }
+    sheet = loaded;
+    const termId = String(sheet.term_id || "");
+    const [matesQuery, photoMap] = await Promise.all([
+      sheet.class_code && termId
         ? db
             .from("report_cards")
             .select("id, student_id, students(full_name)")
-            .eq("term_id", card.term_id)
-            .eq("class_code", card.class_code)
-            .eq("stream", card.stream || "")
+            .eq("term_id", termId)
+            .eq("class_code", sheet.class_code)
+            .eq("stream", sheet.stream || "")
         : Promise.resolve({ data: [] as Mate[], error: null }),
+      loadReportCardPhotos([sheet]),
     ]);
+    if (matesQuery.error) {
+      return <LoadErrorNotice title="Report card" message={matesQuery.error.message} fallbackHeading="Could not open this report card" />;
+    }
+    mates = (matesQuery.data || []) as Mate[];
+    photos = photoMap;
   } catch (err) {
     const message = err instanceof Error ? err.message : "Couldn't open this report card.";
     return <LoadErrorNotice title="Report card" message={message} fallbackHeading="Could not open this report card" />;
   }
-  if (!reportCard) notFound();
 
-  const photos = await loadReportCardPhotos([reportCard]);
-  const portrait = reportPortraitFromBytes(photos.get(id), reportCard.pupil_name);
-  const sheet = reportCard;
-  const ordered = ((matesQuery.error ? [] : matesQuery.data) || [])
-    .map((row) => ({ id: String(row.id), name: mateName(row as Mate) }))
+  const nursery = classSection(sheet.class_code) === "nursery";
+  const portrait = reportPortraitFromBytes(photos.get(id), sheet.pupil_name);
+  const ordered = mates
+    .map((row) => ({ id: String(row.id), name: mateName(row) }))
     .sort((a, b) => a.name.localeCompare(b.name, "en"));
   const index = ordered.findIndex((row) => row.id === id);
   const previous = index > 0 ? ordered[index - 1] : null;
   const next = index >= 0 && index < ordered.length - 1 ? ordered[index + 1] : null;
   const place = classLabel(sheet.class_code, sheet.stream);
   const backParams = new URLSearchParams({
-    class: String(card.class_code || ""),
-    stream: streamQuery(card.stream || ""),
-    term: String(card.term_id),
+    class: String(sheet.class_code || ""),
+    stream: streamQuery(sheet.stream || ""),
+    term: String(sheet.term_id || ""),
   });
-  if (card.campus) backParams.set("classCampus", String(card.campus));
+  if (sheet.campus) backParams.set("classCampus", String(sheet.campus));
   const back = `${OFFICE_BASE}/reportcards?${backParams.toString()}`;
   const present = sheet.days_present ?? 0;
   const openedDays = sheet.days_opened ?? 0;
   const attendance = openedDays ? `${Math.round((present / openedDays) * 100)}%` : "-";
-  const feeTerm = Array.isArray(card.fee_terms) ? card.fee_terms[0] : card.fee_terms;
-  const termLabel = sheet.term_label || feeTerm?.label || "Term";
+  const termLabel = sheet.term_label || "Term";
+  const pdfHref = `${OFFICE_BASE}/reportcards/${id}/pdf`;
 
   return (
     <div className="app-page ofc-page rpt-page rpt-detail rpt-preview-page">
@@ -135,18 +138,19 @@ export default async function AdmissionsReportCardPage({ params }: { params: Pro
               </>
             ) : null}
             {" · "}
-            <strong>{statusLabel(card.status)}</strong>
+            <strong>{statusLabel(sheet.status)}</strong>
           </>
         }
         actions={
           <>
-            <Link className="admin-hero-btn" href={back}>
+            <Link className="admin-hero-btn" href={back} prefetch>
               <i className="fa-solid fa-arrow-left" aria-hidden="true" /> Back to class
             </Link>
             {previous ? (
               <Link
                 className="admin-hero-btn"
                 href={`${OFFICE_BASE}/reportcards/${previous.id}`}
+                prefetch
                 aria-label={`Previous report, ${previous.name}`}
                 title={previous.name}
               >
@@ -157,6 +161,7 @@ export default async function AdmissionsReportCardPage({ params }: { params: Pro
               <Link
                 className="admin-hero-btn"
                 href={`${OFFICE_BASE}/reportcards/${next.id}`}
+                prefetch
                 aria-label={`Next report, ${next.name}`}
                 title={next.name}
               >
@@ -164,7 +169,8 @@ export default async function AdmissionsReportCardPage({ params }: { params: Pro
               </Link>
             ) : null}
             <PrintReportCardButton
-              href={`${OFFICE_BASE}/reportcards/${id}/pdf`}
+              href={pdfHref}
+              label="Print / PDF"
               pupilName={sheet.pupil_name}
               subtitle={[place, termLabel].filter(Boolean).join(" · ")}
             />

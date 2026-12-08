@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { isDesktopClient } from "@/lib/desktop";
+import { DesktopNavGuard } from "@/components/DesktopNavGuard";
 import { DesktopSyncBar } from "@/components/DesktopSyncBar";
 import "./desktop-chrome.css";
 
@@ -24,6 +25,7 @@ function desktopBridge() {
       kjaDesktop?: {
         getSyncStatus: () => Promise<SyncStatus>;
         onSyncStatus: (cb: (status: SyncStatus) => void) => () => void;
+        retryBoot?: () => Promise<boolean>;
       };
     }
   ).kjaDesktop;
@@ -62,6 +64,7 @@ export function DesktopChrome({
 
   return (
     <div className="kja-desktop-chrome">
+      <DesktopNavGuard />
       <header className="kja-desktop-titlebar" aria-label="KJA Staff Desktop">
         <div className="kja-desktop-titlebar-brand">
           <span className="kja-desktop-titlebar-seal" aria-hidden="true">

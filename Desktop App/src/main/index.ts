@@ -148,6 +148,7 @@ if (!gotLock) {
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
       win.show();
+      if (win === desk && !win.isMaximized()) win.maximize();
       win.focus();
     }
     // Stuck error splash from a prior failed boot - try again instead of only focusing it.
@@ -311,6 +312,7 @@ function revealDesk() {
   if (desk && !desk.isDestroyed()) {
     placeDeskOnScreen(desk);
     desk.show();
+    if (!desk.isMaximized()) desk.maximize();
     desk.moveTop();
     desk.focus();
     if (process.platform === "win32") {
@@ -478,8 +480,8 @@ async function openDeskGate(
     await loadDeskGate(win, firstTimeout);
   } catch (e) {
     console.warn("[desktop] desk gate load failed", e);
-    // Stale auth cookies can hang middleware getUser - clear and retry once.
-    await clearDeskAuthCookies(win);
+    // Keep sb-* cookies on the first failure — a wedged Next host is far more common
+    // than a dead session, and wiping auth forces a multi-day sign-in to start over.
 
     // Warm keep-alive Next often accepts TCP while SSR is wedged (stale compile /
     // hung auth). Restart it before burning another long load timeout.
@@ -492,14 +494,22 @@ async function openDeskGate(
         await loadDeskGate(win, DESK_LOAD_COLD_TIMEOUT_MS);
         return;
       } catch (restartErr) {
-        console.warn("[desktop] warm-host restart gate failed; revealing anyway", restartErr);
-        if (await portOpen(NEXT_PORT)) {
-          await forceOpenSignIn(win);
+        console.warn("[desktop] warm-host restart gate failed; clearing stale auth and retrying", restartErr);
+        // Restart did not help — stale auth cookies can hang middleware getUser.
+        await clearDeskAuthCookies(win);
+        try {
+          await loadDeskGate(win, DESK_LOAD_COLD_TIMEOUT_MS);
           return;
+        } catch (authRetryErr) {
+          console.warn("[desktop] auth-cleared gate retry failed; revealing anyway", authRetryErr);
+          if (await portOpen(NEXT_PORT)) {
+            await forceOpenSignIn(win);
+            return;
+          }
+          throw restartErr instanceof Error
+            ? restartErr
+            : new Error("Desks stopped responding.");
         }
-        throw restartErr instanceof Error
-          ? restartErr
-          : new Error("Desks stopped responding.");
       }
     }
 
@@ -510,9 +520,16 @@ async function openDeskGate(
         await loadDeskGate(win, DESK_LOAD_COLD_TIMEOUT_MS);
         return;
       } catch (retryErr) {
-        console.warn("[desktop] desk gate retry failed; revealing anyway", retryErr);
-        await forceOpenSignIn(win);
-        return;
+        console.warn("[desktop] desk gate retry failed; clearing stale auth and retrying", retryErr);
+        await clearDeskAuthCookies(win);
+        try {
+          await loadDeskGate(win, DESK_LOAD_COLD_TIMEOUT_MS);
+          return;
+        } catch (authRetryErr) {
+          console.warn("[desktop] auth-cleared gate retry failed; revealing anyway", authRetryErr);
+          await forceOpenSignIn(win);
+          return;
+        }
       }
     }
     emitBoot({ phase: "warmup", message: "Restarting offices…", progress: 90 });
@@ -522,14 +539,20 @@ async function openDeskGate(
       await delay(200);
       await loadDeskGate(win, DESK_LOAD_COLD_TIMEOUT_MS);
     } catch (restartErr) {
-      console.warn("[desktop] restart gate failed; revealing anyway", restartErr);
-      if (await portOpen(NEXT_PORT)) {
-        await forceOpenSignIn(win);
-        return;
+      console.warn("[desktop] restart gate failed; clearing stale auth and retrying", restartErr);
+      await clearDeskAuthCookies(win);
+      try {
+        await loadDeskGate(win, DESK_LOAD_COLD_TIMEOUT_MS);
+      } catch (authRetryErr) {
+        console.warn("[desktop] auth-cleared gate retry failed; revealing anyway", authRetryErr);
+        if (await portOpen(NEXT_PORT)) {
+          await forceOpenSignIn(win);
+          return;
+        }
+        throw restartErr instanceof Error
+          ? restartErr
+          : new Error("Desks stopped responding.");
       }
-      throw restartErr instanceof Error
-        ? restartErr
-        : new Error("Desks stopped responding.");
     }
   }
 }

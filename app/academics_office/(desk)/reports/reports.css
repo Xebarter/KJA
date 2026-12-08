@@ -940,18 +940,38 @@ a.rpt-btn { display: inline-flex; align-items: center; text-decoration: none; }
 
 .rpt-roll { margin: 0; padding: 0; list-style: none; }
 .rpt-roll li {
+  border-top: 1px solid #f3efe8;
+}
+.rpt-roll li:first-child { border-top: 0; }
+.rpt-roll li:not(.is-open) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: .85rem;
   min-height: 72px;
   padding: .7rem 1.15rem;
-  border-top: 1px solid #f3efe8;
 }
-.rpt-roll li:first-child { border-top: 0; }
 .rpt-roll li:hover { background: #faf8f5; }
+.rpt-roll li.is-open { cursor: pointer; }
+.rpt-roll-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: .85rem;
+  min-height: 72px;
+  padding: .7rem 1.15rem;
+  color: inherit;
+  text-decoration: none;
+}
+.rpt-roll-link:focus-visible {
+  outline: 2px solid #c9a227;
+  outline-offset: -2px;
+}
+.rpt-roll li.is-open:hover .rpt-who strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .rpt-who { display: grid; min-width: 0; }
-.rpt-who a,
 .rpt-who strong {
   overflow: hidden;
   color: #19232b;
@@ -961,8 +981,6 @@ a.rpt-btn { display: inline-flex; align-items: center; text-decoration: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rpt-who a { text-decoration: none; }
-.rpt-who a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .rpt-who small { color: #8a8174; font-size: .75rem; font-variant-numeric: tabular-nums; }
 .rpt-face {
   display: grid;
@@ -1020,7 +1038,8 @@ a.rpt-btn { display: inline-flex; align-items: center; text-decoration: none; }
   .rpt-strip { grid-template-columns: 1fr; }
   .rpt-strip > div { border-top: 1px solid #efeae2; border-left: 0; }
   .rpt-strip > div:first-child { border-top: 0; }
-  .rpt-roll li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .rpt-roll li:not(.is-open),
+  .rpt-roll-link { grid-template-columns: auto minmax(0, 1fr) auto; }
   .rpt-pill { grid-column: 2 / -1; justify-self: flex-start; min-width: 0; }
 }
 .rpt-pager {

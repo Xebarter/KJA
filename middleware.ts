@@ -10,7 +10,13 @@ import {
   type Grant,
 } from "@/lib/dashboard-access";
 import { isParentGuardian } from "@/lib/parent-access";
-import { DESK_OK_COOKIE, STAFF_ROLE_COOKIE, TEACHER_OK_COOKIE, staffRoleCookieOptions } from "@/lib/staff-role-cookie";
+import {
+  DESK_OK_COOKIE,
+  STAFF_ROLE_COOKIE,
+  TEACHER_OK_COOKIE,
+  deskHintMaxAge,
+  staffRoleCookieOptions,
+} from "@/lib/staff-role-cookie";
 
 export async function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
@@ -24,6 +30,7 @@ export async function middleware(request: NextRequest) {
   const isAccountLogin = path === "/account/login";
   const isPassword = path === "/account/password" || path.startsWith("/account/password/");
   const isDesktop = request.cookies.get("kja-desktop")?.value === "1";
+  const hintCookie = () => staffRoleCookieOptions(deskHintMaxAge(isDesktop));
   // Server Actions must receive an RSC body - a middleware HTML redirect surfaces as
   // "An unexpected response was received from the server." (e.g. Desktop login).
   const isServerAction = request.method === "POST" && request.headers.has("next-action");
@@ -186,7 +193,7 @@ export async function middleware(request: NextRequest) {
       return passOr(staffLogin(path + request.nextUrl.search));
     }
     const access = await loadAccess();
-    if (access.role) response.cookies.set(STAFF_ROLE_COOKIE, access.role, staffRoleCookieOptions());
+    if (access.role) response.cookies.set(STAFF_ROLE_COOKIE, access.role, hintCookie());
     if (isAdminLogin) {
       let dest = elsewhere(access.role, access.grants);
       // Linked teachers must never be bounced to the parent portal after staff-gate sign-in.
@@ -207,13 +214,13 @@ export async function middleware(request: NextRequest) {
     }
     // profiles.role = admin keeps every dashboard, with or without grant rows.
     if (access.role === "admin") {
-      if (isDesktop) response.cookies.set(DESK_OK_COOKIE, dashboard, staffRoleCookieOptions());
+      if (isDesktop) response.cookies.set(DESK_OK_COOKIE, dashboard, hintCookie());
       return response;
     }
     if (dashboard === "academics" && access.role === "staff") {
       const { data: teacher } = await supabase.from("teaching_staff").select("id").eq("profile_id", user.id).eq("active", true).maybeSingle();
       if (teacher?.id) {
-        if (isDesktop) response.cookies.set(DESK_OK_COOKIE, dashboard, staffRoleCookieOptions());
+        if (isDesktop) response.cookies.set(DESK_OK_COOKIE, dashboard, hintCookie());
         return response;
       }
     }
@@ -223,14 +230,14 @@ export async function middleware(request: NextRequest) {
       if (landing && landing !== path) return passOr(send(landing));
       return passOr(send(elsewhere(access.role, access.grants)));
     }
-    if (isDesktop) response.cookies.set(DESK_OK_COOKIE, dashboard, staffRoleCookieOptions());
+    if (isDesktop) response.cookies.set(DESK_OK_COOKIE, dashboard, hintCookie());
     return response;
   }
 
   if (isTeacher) {
     if (!user) return passOr(staffLogin(path + request.nextUrl.search));
     const access = await loadAccess();
-    if (access.role) response.cookies.set(STAFF_ROLE_COOKIE, access.role, staffRoleCookieOptions());
+    if (access.role) response.cookies.set(STAFF_ROLE_COOKIE, access.role, hintCookie());
     if (access.grants.some((grant) => grant.dashboard === "academics")) {
       response.cookies.set(TEACHER_OK_COOKIE, "", { ...staffRoleCookieOptions(), maxAge: 0 });
       return passOr(send(landingPath(access.grants, "academics") ?? "/academics_office"));
@@ -238,7 +245,7 @@ export async function middleware(request: NextRequest) {
     if (access.role === "staff") {
       const { data: teacher } = await supabase.from("teaching_staff").select("id").eq("profile_id", user.id).eq("active", true).maybeSingle();
       if (teacher?.id) {
-        response.cookies.set(TEACHER_OK_COOKIE, "1", staffRoleCookieOptions());
+        response.cookies.set(TEACHER_OK_COOKIE, "1", hintCookie());
         return response;
       }
       // Staff without a teaching_staff row (or a failed lookup): do not bounce to /teacher again.
@@ -247,7 +254,7 @@ export async function middleware(request: NextRequest) {
     }
     const dest = elsewhere(access.role, access.grants);
     if (dest.startsWith("/teacher")) {
-      response.cookies.set(TEACHER_OK_COOKIE, "1", staffRoleCookieOptions());
+      response.cookies.set(TEACHER_OK_COOKIE, "1", hintCookie());
       return response;
     }
     response.cookies.set(TEACHER_OK_COOKIE, "", { ...staffRoleCookieOptions(), maxAge: 0 });
@@ -273,7 +280,7 @@ export async function middleware(request: NextRequest) {
     if (isUnavailable) return response;
 
     const access = await loadAccess();
-    if (access.role) response.cookies.set(STAFF_ROLE_COOKIE, access.role, staffRoleCookieOptions());
+    if (access.role) response.cookies.set(STAFF_ROLE_COOKIE, access.role, hintCookie());
 
     if (access.role === "student") return passOr(send("/student"));
 
@@ -298,7 +305,7 @@ export async function middleware(request: NextRequest) {
         .eq("active", true)
         .maybeSingle();
       if (teacher?.id) {
-        response.cookies.set(STAFF_ROLE_COOKIE, "staff", staffRoleCookieOptions());
+        response.cookies.set(STAFF_ROLE_COOKIE, "staff", hintCookie());
         return passOr(send("/teacher"));
       }
       return passOr(staffLogin());

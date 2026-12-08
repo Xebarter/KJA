@@ -30,7 +30,7 @@ describe("Admissions student register queries", () => {
   });
 
   it("adds a stable student-id tie-breaker to every sort mode", () => {
-    const sortModes: StudentFilters["sort"][] = ["class", "name", "number", "newest", "age"];
+    const sortModes: StudentFilters["sort"][] = ["class", "name", "number", "newest", "age", "left"];
 
     for (const sort of sortModes) {
       const orders: string[] = [];
@@ -52,5 +52,26 @@ describe("Admissions student register queries", () => {
 
       expect(orders.at(-1)).toBe("id");
     }
+  });
+
+  it("scopes former pupils with an in() status filter", () => {
+    const statuses: string[][] = [];
+    const builder = {
+      select() { return this; },
+      eq() { return this; },
+      in(_column: string, values: string[]) {
+        statuses.push(values);
+        return this;
+      },
+      is() { return this; },
+      not() { return this; },
+      or() { return this; },
+      order() { return this; },
+    };
+    const client = { from: () => builder } as unknown as SupabaseClient;
+
+    studentsQuery(client, { ...baseFilters, status: "former", sort: "left" });
+
+    expect(statuses[0]).toEqual(["graduated", "transferred", "withdrawn", "left"]);
   });
 });
