@@ -24,6 +24,8 @@ export const dynamic = "force-dynamic";
 
 const BASE = `${OFFICE}/students/archived`;
 const COLUMNS = "id, student_number, full_name, preferred_name, sex, age, date_of_birth, class_code, stream, house, campus, status, left_on, left_reason, staff_child, medical_notes, needs_review, family_id, family_code, father_name, father_phone, mother_name, mother_phone, siblings, photo_path";
+/** Live search skips the per-row siblings subquery — the slowest column in student_directory. */
+const SEARCH_COLUMNS = COLUMNS.replace(", siblings", "");
 
 type Tile = {
   key: string;
@@ -82,8 +84,13 @@ export default async function ArchivedStudentsPage({
     campuses: auth.campuses,
   };
 
+  const searching = Boolean(filters.q.trim());
+  const listColumns = searching ? SEARCH_COLUMNS : COLUMNS;
   const [{ data, count, error }, formerCounts] = await Promise.all([
-    studentsQuery(supabase, filters, COLUMNS, { count: "exact", ...campusScope }).range(from, from + filters.size - 1),
+    studentsQuery(supabase, filters, listColumns, {
+      count: searching ? "estimated" : "exact",
+      ...campusScope,
+    }).range(from, from + filters.size - 1),
     loadFormerStatusCounts(supabase, tileScope),
   ]);
 
@@ -92,8 +99,8 @@ export default async function ArchivedStudentsPage({
       const fallback = await studentsQuery(
         supabase,
         filters,
-        COLUMNS.replace(", photo_path", ""),
-        { count: "exact", ...campusScope },
+        listColumns.replace(", photo_path", ""),
+        { count: searching ? "estimated" : "exact", ...campusScope },
       ).range(from, from + filters.size - 1);
       if (fallback.error) {
         return (
@@ -147,7 +154,10 @@ function renderArchived({
   formerCounts: Awaited<ReturnType<typeof loadFormerStatusCounts>>;
   campuses: string[];
 }) {
-  for (const row of rows) row.photo_url = studentPhotoUrl(row.id, row.photo_path ?? null);
+  for (const row of rows) {
+    row.siblings = Number(row.siblings || 0);
+    row.photo_url = studentPhotoUrl(row.id, row.photo_path ?? null);
+  }
   const pages = Math.max(1, Math.ceil(total / filters.size));
   const streams = [
     ...new Set([

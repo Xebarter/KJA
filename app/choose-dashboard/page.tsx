@@ -36,6 +36,7 @@ export default async function ChooseDashboardPage() {
     return {
       id: grant.dashboard,
       label: meta.label,
+      description: meta.description,
       href: landingPath(grants, grant.dashboard) ?? meta.href,
       icon: meta.icon,
     };
@@ -48,14 +49,22 @@ export default async function ChooseDashboardPage() {
         <div className="cd-stage" aria-hidden="true">
           <div className="cd-photo" />
           <div className="cd-veil" />
+          <div className="cd-grain" />
           <div className="cd-glow" />
         </div>
 
-        <div className="cd-panel">
-          <div className="cd-brand">
-            <img src="/web-app-manifest-512x512.png" alt="" width={56} height={56} />
-            {greeting ? <p className="cd-hello">Hi, {greeting}</p> : null}
-          </div>
+        <div className={`cd-panel${desks.length >= 5 ? " is-many" : ""}`}>
+          <header className="cd-brand">
+            <div className="cd-logo">
+              <img src="/web-app-manifest-512x512.png" alt="" width={44} height={44} />
+            </div>
+            <div className="cd-brand-copy">
+              <h1 className="cd-title">Kampala Junior Academy</h1>
+              <p className="cd-hello">
+                {greeting ? `Welcome back, ${greeting}.` : "Welcome back."} Choose a desk.
+              </p>
+            </div>
+          </header>
 
           <DeskButtons desks={desks} />
 

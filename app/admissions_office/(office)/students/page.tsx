@@ -22,6 +22,8 @@ export const metadata = { title: "Students" };
 export const dynamic = "force-dynamic";
 
 const COLUMNS = "id, student_number, full_name, preferred_name, sex, age, date_of_birth, class_code, stream, house, campus, status, staff_child, medical_notes, needs_review, family_id, family_code, father_name, father_phone, mother_name, mother_phone, siblings, photo_path";
+/** Live search skips the per-row siblings subquery — the slowest column in student_directory. */
+const SEARCH_COLUMNS = COLUMNS.replace(", siblings", "");
 
 type Tile = {
   key: string;
@@ -61,9 +63,14 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
     campuses: auth.campuses,
   };
 
+  const searching = Boolean(filters.q.trim());
+  const listColumns = searching ? SEARCH_COLUMNS : COLUMNS;
   const [{ data, count, error }, tilesCounts] = await Promise.all([
-    studentsQuery(supabase, filters, COLUMNS, { count: "exact", ...campusScope }).range(from, from + filters.size - 1),
-    loadStudentRegisterTiles(supabase, tileScope),
+    studentsQuery(supabase, filters, listColumns, {
+      count: searching ? "estimated" : "exact",
+      ...campusScope,
+    }).range(from, from + filters.size - 1),
+    loadStudentRegisterTiles(supabase, tileScope, searching ? { cacheOnly: true } : undefined),
   ]);
   if (error) {
     // Until 0013_student_photos.sql has run there is no photo column; show the register without photos.
@@ -71,8 +78,8 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
       const fallback = await studentsQuery(
         supabase,
         filters,
-        COLUMNS.replace(", photo_path", ""),
-        { count: "exact", ...campusScope },
+        listColumns.replace(", photo_path", ""),
+        { count: searching ? "estimated" : "exact", ...campusScope },
       ).range(from, from + filters.size - 1);
       if (fallback.error) {
         return <LoadErrorNotice title="Students" message={fallback.error.message} fallbackHeading="The student register could not be loaded" />;
@@ -114,7 +121,10 @@ function renderRegister({
   tilesCounts: Awaited<ReturnType<typeof loadStudentRegisterTiles>>;
   campuses: string[];
 }) {
-  for (const row of rows) row.photo_url = studentPhotoUrl(row.id, row.photo_path ?? null);
+  for (const row of rows) {
+    row.siblings = Number(row.siblings || 0);
+    row.photo_url = studentPhotoUrl(row.id, row.photo_path ?? null);
+  }
   const pages = Math.max(1, Math.ceil(total / filters.size));
   const streams = [...new Set([
     ...STREAMS,

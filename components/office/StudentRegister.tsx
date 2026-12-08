@@ -54,7 +54,9 @@ function activeFilters(filters: StudentFilters, variant: RegisterVariant) {
   return pills;
 }
 
-const SEARCH_DELAY_MS = 350;
+const SEARCH_DELAY_MS = 420;
+/** Live search waits for at least this many characters (clearing still syncs immediately). */
+const SEARCH_MIN_CHARS = 2;
 
 function exportWithFormat(href: string, format: string) {
   return `${href}${href.includes("?") ? "&" : "?"}format=${format}`;
@@ -244,6 +246,8 @@ export function StudentFinder({
   useEffect(() => {
     const needle = q.trim();
     if (needle === pushed.current) return;
+    // Skip one-character needles — they scan too broadly and feel stuck.
+    if (needle.length > 0 && needle.length < SEARCH_MIN_CHARS) return;
     const timer = window.setTimeout(() => {
       pushed.current = needle;
       const next = { ...draftRef.current, q: needle };
@@ -277,6 +281,8 @@ export function StudentFinder({
       ref={finderRef}
       className={`ofc-finder${pending ? " is-pending" : ""}${filtersOpen ? " is-filters-open" : ""}${live.q ? " is-querying" : ""}`}
     >
+      <StudentExportBar exportHref={exportHref} sheetHref={sheetHref} disabled={pending} />
+
       <div className="ofc-finder-top">
         <form
           className={`ofc-finder-search${pending ? " is-searching" : ""}`}
@@ -415,8 +421,6 @@ export function StudentFinder({
           ) : null}
         </div>
       ) : null}
-
-      <StudentExportBar exportHref={exportHref} sheetHref={sheetHref} disabled={pending} />
     </div>
   );
 }
@@ -519,9 +523,10 @@ export function StudentTable({
   const joinIds = (href: string) => `${href}${href.includes("?") ? "&" : "?"}ids=${[...selected].join(",")}`;
   const studentHref = (id: string) => `${OFFICE}/students/${id}?from=${encodeURIComponent(returnHref)}`;
 
-  // Warm detail routes so row clicks (router.push) feel instant.
+  // Warm a few detail routes after results settle — not the whole page on every keystroke.
   useEffect(() => {
-    for (const row of rows) router.prefetch(studentHref(row.id));
+    const warm = rows.slice(0, 8);
+    for (const row of warm) router.prefetch(studentHref(row.id));
   }, [rows, returnHref, router]);
 
   const exportSelected = joinIds(exportHref);

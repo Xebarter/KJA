@@ -1,28 +1,46 @@
-/* Staff desk chooser - shared by web + Electron. */
+/* Staff desk chooser — shared by web + Electron.
+   Quiet platinum surface; locked to one viewport (no page scroll). */
 
 .cd {
-  --navy: #19232b;
-  --muted: #6a737c;
-  --paper: #fffdf8;
-  --line: rgba(25, 35, 43, 0.08);
-  --gold: #fda31b;
+  --ink: #0e151b;
+  --ink-soft: #24303a;
+  --muted: #6b7580;
+  --muted-soft: #8a939c;
+  --line: rgba(14, 21, 27, 0.08);
+  --line-strong: rgba(14, 21, 27, 0.14);
+  --gold: #e0a01a;
+  --row: rgba(255, 255, 255, 0.72);
+  --row-hover: #ffffff;
   position: relative;
   isolation: isolate;
-  min-height: 100vh;
-  min-height: 100dvh;
+  box-sizing: border-box;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 2rem 1.15rem;
+  padding: 1rem 1rem;
   overflow: hidden;
-  background: #141d24;
-  font-family: Yantramanav, Roboto, "Segoe UI", system-ui, sans-serif;
+  background: #0a1015;
+  color: var(--ink);
+  font-family: Nunito, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
+.cd *,
+.cd *::before,
+.cd *::after {
+  box-sizing: border-box;
+}
+
 .cd.is-desktop {
-  min-height: calc(100vh - var(--kja-desktop-titlebar-height, 48px));
-  min-height: calc(100dvh - var(--kja-desktop-titlebar-height, 48px));
+  height: calc(100vh - var(--kja-desktop-titlebar-height, 48px));
+  height: calc(100dvh - var(--kja-desktop-titlebar-height, 48px));
+  max-height: calc(100vh - var(--kja-desktop-titlebar-height, 48px));
+  max-height: calc(100dvh - var(--kja-desktop-titlebar-height, 48px));
 }
 
 .cd-stage {
@@ -34,153 +52,235 @@
 
 .cd-photo {
   position: absolute;
-  inset: 0;
+  inset: -2%;
   background: url("/images/hero07.jpg") center / cover no-repeat;
-  transform: scale(1.04);
-  filter: saturate(1.05) contrast(1.04);
-  animation: cd-ken 18s ease-in-out alternate infinite;
+  transform: scale(1.06);
+  filter: saturate(0.72) contrast(1.08) brightness(0.78);
+  animation: cd-ken 28s ease-in-out alternate infinite;
 }
 
 .cd-veil {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(115deg, rgba(20, 29, 36, 0.92) 0%, rgba(25, 35, 43, 0.78) 48%, rgba(228, 36, 53, 0.32) 100%),
-    linear-gradient(180deg, rgba(20, 29, 36, 0.28) 0%, rgba(20, 29, 36, 0.58) 100%);
+    radial-gradient(ellipse 70% 55% at 50% 42%, rgba(10, 16, 21, 0.18) 0%, rgba(10, 16, 21, 0.72) 100%),
+    linear-gradient(165deg, rgba(8, 12, 16, 0.88) 0%, rgba(14, 22, 28, 0.62) 46%, rgba(8, 12, 16, 0.9) 100%);
+}
+
+.cd-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.04;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+  mix-blend-mode: overlay;
 }
 
 .cd-glow {
   position: absolute;
-  width: 48vmax;
-  height: 48vmax;
-  right: -14vmax;
-  bottom: -20vmax;
+  width: 55vmax;
+  height: 36vmax;
+  left: 50%;
+  top: 38%;
+  translate: -50% -50%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(253, 163, 27, 0.2) 0%, rgba(253, 163, 27, 0) 68%);
+  background: radial-gradient(ellipse, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 68%);
 }
 
 @keyframes cd-ken {
   from {
-    transform: scale(1.04) translate3d(0, 0, 0);
+    transform: scale(1.06) translate3d(0, 0, 0);
   }
   to {
-    transform: scale(1.1) translate3d(-1.4%, -0.8%, 0);
+    transform: scale(1.12) translate3d(-1%, -0.6%, 0);
   }
 }
 
 .cd-panel {
   position: relative;
   z-index: 1;
-  width: min(400px, 100%);
-  padding: 1.65rem 1.35rem 1.15rem;
-  border-radius: 22px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(255, 253, 248, 0.97);
-  box-shadow:
-    0 28px 56px rgba(0, 0, 0, 0.26),
-    0 0 0 1px rgba(25, 35, 43, 0.04);
-  backdrop-filter: blur(12px);
-  text-align: center;
-  animation: cd-rise 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  width: min(580px, 100%);
+  max-height: calc(100% - 0.5rem);
+  padding: 1.25rem 1.25rem 0.8rem;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(246, 247, 249, 0.94) 100%);
+  box-shadow: 0 40px 80px -28px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(22px) saturate(1.15);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  animation: cd-rise 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cd-panel.is-many {
+  width: min(680px, 100%);
+}
+
+.cd-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 28%);
+  opacity: 0.7;
 }
 
 .cd-brand {
+  position: relative;
   display: grid;
-  justify-items: center;
-  gap: 0.55rem;
-  margin-bottom: 1.15rem;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.85rem;
+  margin-bottom: 0.85rem;
+  padding-bottom: 0.85rem;
+  flex: none;
 }
 
-.cd-brand img {
-  width: 52px;
-  height: 52px;
+.cd-brand::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(224, 160, 26, 0.55), transparent);
+}
+
+.cd-logo {
+  display: grid;
+  place-items: center;
+  width: 3.1rem;
+  height: 3.1rem;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 22px -16px rgba(14, 21, 27, 0.45);
+}
+
+.cd-logo img {
+  width: 1.95rem;
+  height: 1.95rem;
   object-fit: contain;
   display: block;
 }
 
-.cd-hello {
+.cd-brand-copy {
+  min-width: 0;
+}
+
+.cd-title {
   margin: 0;
+  color: var(--ink);
+  font-family: Yantramanav, Nunito, sans-serif;
+  font-size: clamp(1.15rem, 2.6vw, 1.4rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.cd-hello {
+  margin: 0.2rem 0 0;
   color: var(--muted);
-  font-size: 0.92rem;
-  font-weight: 550;
+  font-size: 0.82rem;
+  font-weight: 600;
   letter-spacing: -0.01em;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cd-list {
+  position: relative;
   display: grid;
-  gap: 0.55rem;
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
   margin: 0;
   padding: 0;
   list-style: none;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-content: start;
+}
+
+.cd-panel.is-many .cd-list {
+  grid-template-columns: 1fr 1fr;
 }
 
 .cd-list li {
-  animation: cd-rise 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  animation-delay: calc(0.05s + var(--i, 0) * 0.04s);
+  animation: cd-rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(0.06s + var(--i, 0) * 0.035s);
+  min-width: 0;
 }
 
-/* Solid action buttons - no layout shift on press (keeps first click reliable). */
+/* Desk rows — compact, one material system. */
 .cd-btn {
-  --fill: #2563eb;
-  --glow: rgba(37, 99, 235, 0.38);
-  display: flex;
+  --accent: #3d566f;
+  --accent-wash: rgba(61, 86, 111, 0.1);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 0.85rem;
   width: 100%;
-  min-height: 3.35rem;
-  padding: 0.75rem 1rem 0.75rem 0.85rem;
-  border: 1px solid color-mix(in srgb, var(--fill) 72%, #000);
+  min-height: 3.85rem;
+  height: 100%;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--fill);
-  color: #fff;
+  background: var(--row);
+  color: var(--ink);
   text-decoration: none;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  box-shadow: 0 8px 18px -10px var(--glow);
   transition:
-    background-color 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    opacity 0.18s ease,
-    filter 0.18s ease;
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .cd-btn.is-admin {
-  --fill: #2563eb;
-  --glow: rgba(37, 99, 235, 0.4);
+  --accent: #355978;
+  --accent-wash: rgba(53, 89, 120, 0.11);
 }
 .cd-btn.is-admissions {
-  --fill: #0d9488;
-  --glow: rgba(13, 148, 136, 0.4);
+  --accent: #2c6a64;
+  --accent-wash: rgba(44, 106, 100, 0.11);
 }
 .cd-btn.is-accounts {
-  --fill: #d97706;
-  --glow: rgba(217, 119, 6, 0.42);
+  --accent: #8f6a2e;
+  --accent-wash: rgba(143, 106, 46, 0.11);
 }
 .cd-btn.is-academics {
-  --fill: #e11d48;
-  --glow: rgba(225, 29, 72, 0.4);
+  --accent: #8a3d48;
+  --accent-wash: rgba(138, 61, 72, 0.1);
 }
 .cd-btn.is-library {
-  --fill: #7c3aed;
-  --glow: rgba(124, 58, 237, 0.4);
+  --accent: #564a78;
+  --accent-wash: rgba(86, 74, 120, 0.1);
 }
 .cd-btn.is-store {
-  --fill: #ea580c;
-  --glow: rgba(234, 88, 12, 0.4);
+  --accent: #9a5828;
+  --accent-wash: rgba(154, 88, 40, 0.1);
 }
 .cd-btn.is-clubs {
-  --fill: #db2777;
-  --glow: rgba(219, 39, 119, 0.4);
+  --accent: #7a445a;
+  --accent-wash: rgba(122, 68, 90, 0.1);
 }
 
 .cd-btn:hover,
 .cd-btn:focus-visible {
-  filter: brightness(1.08);
-  box-shadow: 0 12px 24px -10px var(--glow);
+  background: var(--row-hover);
+  border-color: var(--line-strong);
+  box-shadow: 0 14px 30px -22px rgba(14, 21, 27, 0.45);
   outline: none;
 }
 
@@ -190,75 +290,130 @@
 }
 
 .cd-btn:active:not(.is-going) {
-  filter: brightness(0.94);
+  background: color-mix(in srgb, var(--accent-wash) 40%, #fff);
 }
 
 .cd-btn.is-going {
   pointer-events: none;
-  box-shadow: 0 12px 24px -10px var(--glow);
+  background: var(--row-hover);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  box-shadow: 0 14px 30px -22px rgba(14, 21, 27, 0.4);
 }
 
 .cd-btn.is-dim {
-  opacity: 0.42;
+  opacity: 0.38;
   pointer-events: none;
 }
 
 .cd-btn-icon {
   display: grid;
   place-items: center;
-  flex: none;
-  width: 2.15rem;
-  height: 2.15rem;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.22);
-  color: #fff;
-  font-size: 0.92rem;
-  transition: background-color 0.18s ease;
+  width: 2.45rem;
+  height: 2.45rem;
+  border-radius: 11px;
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-size: 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .cd-btn:hover .cd-btn-icon,
 .cd-btn:focus-visible .cd-btn-icon,
 .cd-btn.is-going .cd-btn-icon {
-  background: rgba(255, 255, 255, 0.3);
+  background: var(--accent);
+  color: #fff;
+  border-color: transparent;
+}
+
+.cd-btn-copy {
+  min-width: 0;
+  display: grid;
+  gap: 0.15rem;
 }
 
 .cd-btn-label {
-  flex: 1;
-  text-align: left;
-  font-size: 1.02rem;
-  font-weight: 750;
-  letter-spacing: -0.015em;
-  line-height: 1.2;
+  font-family: Yantramanav, Nunito, sans-serif;
+  font-size: 1.06rem;
+  font-weight: 800;
+  letter-spacing: -0.022em;
+  line-height: 1.15;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cd-btn-note {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.3;
+}
+
+.cd-btn-go {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 8px;
+  color: var(--muted-soft);
+  font-size: 0.74rem;
+  background: transparent;
+  transition:
+    color 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.cd-btn:hover .cd-btn-go,
+.cd-btn:focus-visible .cd-btn-go,
+.cd-btn.is-going .cd-btn-go {
+  color: var(--accent);
+  background: var(--accent-wash);
 }
 
 .cd-out {
-  margin-top: 1rem;
+  position: relative;
+  margin-top: 0.65rem;
+  text-align: center;
+  flex: none;
 }
 
 .cd-out button {
   border: 0;
   background: transparent;
-  color: #8a8174;
+  color: var(--muted-soft);
   font: inherit;
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  padding: 0.4rem 0.7rem;
+  padding: 0.35rem 0.7rem;
   border-radius: 8px;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .cd-out button:hover,
 .cd-out button:focus-visible {
-  color: var(--navy);
-  background: rgba(25, 35, 43, 0.05);
+  color: var(--ink-soft);
+  background: rgba(14, 21, 27, 0.04);
   outline: none;
 }
 
 @keyframes cd-rise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -273,16 +428,89 @@
     animation: none;
   }
   .cd-btn,
-  .cd-btn-icon {
+  .cd-btn-icon,
+  .cd-btn-go {
     transition: none;
   }
 }
 
-@media (max-width: 480px) {
-  .cd-panel {
-    padding: 1.35rem 1rem 1rem;
+/* Short viewports: keep everything on screen without shrinking buttons too far. */
+@media (max-height: 720px) {
+  .cd {
+    padding: 0.65rem 0.75rem;
   }
+
+  .cd-panel {
+    padding: 0.9rem 0.9rem 0.55rem;
+  }
+
+  .cd-brand {
+    margin-bottom: 0.65rem;
+    padding-bottom: 0.65rem;
+    gap: 0.7rem;
+  }
+
+  .cd-logo {
+    width: 2.7rem;
+    height: 2.7rem;
+  }
+
+  .cd-logo img {
+    width: 1.7rem;
+    height: 1.7rem;
+  }
+
+  .cd-title {
+    font-size: 1.12rem;
+  }
+
+  .cd-hello {
+    font-size: 0.76rem;
+  }
+
+  .cd-list {
+    gap: 0.4rem;
+  }
+
   .cd-btn {
-    min-height: 3.15rem;
+    min-height: 3.35rem;
+    padding: 0.65rem 0.75rem;
+  }
+
+  .cd-btn-icon {
+    width: 2.2rem;
+    height: 2.2rem;
+    font-size: 0.88rem;
+  }
+
+  .cd-btn-label {
+    font-size: 1rem;
+  }
+
+  .cd-btn-note {
+    display: none;
+  }
+
+  .cd-out {
+    margin-top: 0.45rem;
+  }
+}
+
+@media (max-width: 560px) {
+  .cd-panel,
+  .cd-panel.is-many {
+    width: min(420px, 100%);
+  }
+
+  .cd-panel.is-many .cd-list {
+    grid-template-columns: 1fr;
+  }
+
+  .cd-hello {
+    white-space: normal;
+  }
+
+  .cd-btn-note {
+    display: none;
   }
 }

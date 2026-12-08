@@ -485,7 +485,7 @@ export function studentsQuery(
   supabase: SupabaseClient,
   filters: StudentFilters,
   columns = "*",
-  options: { count?: "exact"; head?: boolean; campuses?: readonly string[] } = {},
+  options: { count?: "exact" | "planned" | "estimated"; head?: boolean; campuses?: readonly string[] } = {},
 ) {
   let query = supabase.from("student_directory").select(columns, options.count ? { count: options.count, head: options.head } : {});
   if (filters.status === "former") query = query.in("status", [...FORMER_STATUSES]);
@@ -600,10 +600,11 @@ function tileScopeKey(scope: StudentTileScope) {
 const TILE_CACHE_TTL_MS = 45_000;
 const tileCountsCache = new Map<string, { at: number; counts: StudentTileCounts }>();
 
-function readTileCache(key: string) {
+function readTileCache(key: string, allowStale = false) {
   const hit = tileCountsCache.get(key);
   if (!hit) return null;
   if (Date.now() - hit.at > TILE_CACHE_TTL_MS) {
+    if (allowStale) return hit.counts;
     tileCountsCache.delete(key);
     return null;
   }
@@ -622,13 +623,17 @@ function writeTileCache(key: string, counts: StudentTileCounts) {
  * Summary tile tallies for the Students register. One RPC instead of six head counts.
  * Memoised ~45s on the tile scope (not search/sort/page) so typing in the finder
  * does not re-count. Uses the request client (RLS) — not the service role.
+ * Pass `cacheOnly` during live search to avoid a tile RPC on every keystroke.
  */
 export async function loadStudentRegisterTiles(
   supabase: SupabaseClient,
   scope: StudentTileScope,
+  options: { cacheOnly?: boolean } = {},
 ): Promise<StudentTileCounts> {
   const key = tileScopeKey(scope);
-  const cached = readTileCache(key);
+  // Live search (`cacheOnly`) accepts a stale hit so keystrokes skip the tile RPC.
+  // Cold cache still loads once so the summary never flashes zeros.
+  const cached = readTileCache(key, Boolean(options.cacheOnly));
   if (cached) return cached;
 
   const { counts, error } = await fetchStudentRegisterTiles(supabase, scope);

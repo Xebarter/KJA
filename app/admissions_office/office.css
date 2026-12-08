@@ -494,9 +494,6 @@
 .ofc-page:has(.ofc-register.is-querying) .ofc-reg-results {
   padding-top: .75rem;
 }
-.ofc-finder.is-querying .ofc-export-bar {
-  display: none;
-}
 .ofc-finder-search > i {
   position: absolute;
   left: .95rem;
@@ -552,8 +549,8 @@
 .ofc-export-bar {
   display: grid;
   gap: 0.55rem;
-  padding-bottom: 0.2rem;
-  margin-bottom: 0.35rem;
+  padding-bottom: 0.55rem;
+  margin-bottom: 0.15rem;
   border-bottom: 1px solid rgba(25, 35, 43, 0.08);
 }
 .ofc-export-bar .ofc-export-menu {

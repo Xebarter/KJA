@@ -5,6 +5,7 @@ import { useState } from "react";
 export type DeskOption = {
   id: string;
   label: string;
+  description: string;
   href: string;
   icon: string;
 };
@@ -17,7 +18,7 @@ export function DeskButtons({ desks }: { desks: DeskOption[] }) {
   const [going, setGoing] = useState<string | null>(null);
 
   return (
-    <ul className="cd-list">
+    <ul className="cd-list" aria-label="Available desks">
       {desks.map((desk, index) => (
         <li key={desk.id} style={{ ["--i" as string]: index }}>
           <a
@@ -29,7 +30,6 @@ export function DeskButtons({ desks }: { desks: DeskOption[] }) {
                 event.preventDefault();
                 return;
               }
-              // Primary / unmodified left click → navigate once, instantly.
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
                 return;
               }
@@ -41,7 +41,17 @@ export function DeskButtons({ desks }: { desks: DeskOption[] }) {
             <span className="cd-btn-icon" aria-hidden="true">
               <i className={`fa-solid ${desk.icon}`} />
             </span>
-            <span className="cd-btn-label">{desk.label}</span>
+            <span className="cd-btn-copy">
+              <span className="cd-btn-label">{desk.label}</span>
+              <span className="cd-btn-note">{desk.description}</span>
+            </span>
+            <span className="cd-btn-go" aria-hidden="true">
+              {going === desk.id ? (
+                <i className="fa-solid fa-circle-notch fa-spin" />
+              ) : (
+                <i className="fa-solid fa-arrow-right" />
+              )}
+            </span>
           </a>
         </li>
       ))}
