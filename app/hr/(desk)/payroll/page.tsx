@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ActionForm } from "@/components/hr/ActionForm";
+import { AiTextField } from "@/components/hr/AiTextField";
 import { createPayrollRun } from "@/app/hr/(desk)/actions";
+import { aiDraftPayrollNotes } from "@/app/hr/(desk)/ai-actions";
 import { PAYROLL_STATUS_LABELS, formatDay, loadHrSettings, money, schemaHint, todayKampala } from "@/lib/hr";
 import { requireHr } from "@/lib/hr-access";
 import { HR_BASE } from "@/lib/hr-nav";
@@ -23,14 +25,18 @@ export default async function HrPayrollPage() {
   const bounds = monthBounds(today);
   const settings = await loadHrSettings(auth.supabase);
 
-  const runsPack = await auth.supabase
-    .from("hr_payroll_runs")
-    .select("id, number, period_label, period_start, period_end, status, total_gross, total_deductions, total_net, created_at")
-    .order("created_at", { ascending: false })
-    .limit(50);
+  const [runsPack, staffCountPack] = await Promise.all([
+    auth.supabase
+      .from("hr_payroll_runs")
+      .select("id, number, period_label, period_start, period_end, status, total_gross, total_deductions, total_net, created_at")
+      .order("created_at", { ascending: false })
+      .limit(50),
+    auth.supabase.from("hr_employees").select("id", { count: "exact", head: true }).in("status", ["active", "on_leave"]),
+  ]);
 
   const hint = schemaHint(runsPack.error?.message);
   const drafts = (runsPack.data || []).filter((row) => row.status === "draft").length;
+  const employeeCount = staffCountPack.count ?? 0;
 
   return (
     <div className="app-page ofc-page hr-page">
@@ -154,10 +160,14 @@ export default async function HrPayrollPage() {
                   <input type="date" name="period_end" required defaultValue={bounds.end} />
                 </label>
               </div>
-              <label>
-                Notes
-                <textarea name="notes" />
-              </label>
+              <AiTextField
+                name="notes"
+                label="Notes"
+                rows={3}
+                action={aiDraftPayrollNotes}
+                fields={{ employee_count: employeeCount }}
+                contextNames={["period_label", "period_start", "period_end"]}
+              />
               <div className="hr-form-actions">
                 <button type="submit" className="hr-btn is-primary">
                   Create draft run

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/admin/PageHeader";
+import { HrBriefingPanel } from "@/components/hr/HrBriefingPanel";
 import { formatDay, money, schemaHint, todayKampala } from "@/lib/hr";
 import { requireHr } from "@/lib/hr-access";
 import { HR_BASE } from "@/lib/hr-nav";
@@ -46,6 +47,17 @@ export default async function HrOverviewPage() {
   const payrollMass = employees
     .filter((row) => row.status !== "terminated")
     .reduce((sum, row) => sum + Number(row.base_salary || 0), 0);
+  const briefingMetrics = {
+    headcount: employeesPack.count ?? employees.length,
+    on_leave: onLeave.count ?? 0,
+    open_roles: openRoles.count ?? 0,
+    live_vacancies: openRoles.count ?? 0,
+    pending_leave: pendingLeave.count ?? 0,
+    draft_payroll: draftPayroll.count ?? 0,
+    leave_days_used: 0,
+    departments: [] as Array<{ name: string; count: number }>,
+    campuses: [] as Array<{ name: string; count: number }>,
+  };
 
   return (
     <div className="app-page ofc-page hr-page">
@@ -75,6 +87,8 @@ export default async function HrOverviewPage() {
           </div>
         </div>
       ) : null}
+
+      <HrBriefingPanel metrics={briefingMetrics} />
 
       <div className="hr-kpis">
         <div className="hr-kpi">

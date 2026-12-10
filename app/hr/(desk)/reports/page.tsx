@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/admin/PageHeader";
+import { HrBriefingPanel } from "@/components/hr/HrBriefingPanel";
 import { EMPLOYEE_STATUS_LABELS, formatDay, loadHrSettings, money, schemaHint } from "@/lib/hr";
 import { requireHr } from "@/lib/hr-access";
 import { HR_BASE } from "@/lib/hr-nav";
@@ -10,7 +11,7 @@ export default async function HrReportsPage() {
   const auth = await requireHr("reports");
   if ("error" in auth) return null;
 
-  const [employeesPack, leavePack, payrollPack, settings] = await Promise.all([
+  const [employeesPack, leavePack, payrollPack, openingsPack, settings] = await Promise.all([
     auth.supabase
       .from("hr_employees")
       .select("id, full_name, staff_no, status, campus, base_salary, job_title, hr_departments(name)")
@@ -25,6 +26,7 @@ export default async function HrReportsPage() {
       .select("id, number, period_label, status, total_gross, total_net, period_start, period_end")
       .order("period_start", { ascending: false })
       .limit(24),
+    auth.supabase.from("hr_job_openings").select("id, status, vacancy_id"),
     loadHrSettings(auth.supabase),
   ]);
 
@@ -43,6 +45,10 @@ export default async function HrReportsPage() {
 
   const leaveApproved = (leavePack.data || []).filter((row) => row.status === "approved");
   const leaveDays = leaveApproved.reduce((sum, row) => sum + Number(row.days || 0), 0);
+  const pendingLeave = (leavePack.data || []).filter((row) => row.status === "pending").length;
+  const draftPayroll = (payrollPack.data || []).filter((row) => row.status === "draft").length;
+  const openRoles = (openingsPack.data || []).filter((row) => row.status === "open").length;
+  const liveVacancies = (openingsPack.data || []).filter((row) => row.vacancy_id).length;
 
   return (
     <div className="app-page ofc-page hr-page">
@@ -95,6 +101,20 @@ export default async function HrReportsPage() {
           <em>With staff on record</em>
         </div>
       </div>
+
+      <HrBriefingPanel
+        metrics={{
+          headcount: employees.length,
+          on_leave: byStatus.get("on_leave") || 0,
+          open_roles: openRoles,
+          live_vacancies: liveVacancies,
+          pending_leave: pendingLeave,
+          draft_payroll: draftPayroll,
+          leave_days_used: leaveDays,
+          departments: [...byDept.entries()].map(([name, count]) => ({ name, count })),
+          campuses: [...byCampus.entries()].map(([name, count]) => ({ name, count })),
+        }}
+      />
 
       <div className="hr-grid">
         <section className="hr-panel">

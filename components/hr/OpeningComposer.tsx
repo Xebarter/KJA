@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { RichTextEditor } from "@/components/admin/RichTextEditor";
 import { ActionForm } from "@/components/hr/ActionForm";
+import { AiAssistButton } from "@/components/hr/AiAssistButton";
 import { saveOpening, uploadRecruitmentMedia } from "@/app/hr/(desk)/actions";
+import { aiDraftJobAdvert, aiDraftJobSummary } from "@/app/hr/(desk)/ai-actions";
 import { megabytes, shrinkImage, UPLOAD_LIMIT } from "@/lib/image-upload";
 import { hasComplexMarkup } from "@/lib/story-admin";
 import {
@@ -67,8 +69,16 @@ export function OpeningComposer({
   const [body, setBody] = useState(seed.body || (seed.id ? "" : VACANCY_TEMPLATE));
   const [editorKey, setEditorKey] = useState(0);
   const [summary, setSummary] = useState(seed.summary || "");
+  const rootRef = useRef<HTMLElement>(null);
   const complex = useMemo(() => hasComplexMarkup(seed.body || ""), [seed.body]);
   const isEdit = Boolean(seed.id);
+
+  const readField = useCallback((name: string) => {
+    const el = rootRef.current?.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      `[name="${name}"]`,
+    );
+    return el?.value?.trim() || "";
+  }, []);
 
   const upload = useCallback(async (file: File) => {
     const ready = await shrinkImage(file);
@@ -83,7 +93,7 @@ export function OpeningComposer({
   }, []);
 
   return (
-    <section className="hr-recruit-compose is-opening">
+    <section className="hr-recruit-compose is-opening" ref={rootRef}>
       <header>
         <div>
           <h2>{isEdit ? "Edit opening" : "New opening"}</h2>
@@ -192,44 +202,113 @@ export function OpeningComposer({
           </label>
         </div>
 
-        <label>
-          Short summary ({summary.length}/{VACANCY_LIMITS.summary})
-          <textarea
-            name="summary_display"
-            value={summary}
-            onChange={(event) => setSummary(event.target.value.slice(0, VACANCY_LIMITS.summary))}
-            rows={2}
-            placeholder="One or two lines shown on the careers card grid"
-          />
-        </label>
+        <div className="hr-recruit-summary">
+          <div className="hr-recruit-summary-head">
+            <div className="hr-recruit-editor-copy">
+              <strong>Short summary</strong>
+              <p>One or two lines on the public careers listing card</p>
+            </div>
+            <div className="hr-recruit-editor-actions">
+              <span
+                className={`hr-recruit-summary-count${
+                  summary.length >= VACANCY_LIMITS.summary ? " is-max" : ""
+                }`}
+                aria-live="polite"
+              >
+                {summary.length}/{VACANCY_LIMITS.summary}
+              </span>
+              <AiAssistButton
+                className="is-inline"
+                label="Summarise from description"
+                action={aiDraftJobSummary}
+                getContext={() => ({
+                  title: readField("title"),
+                  body,
+                })}
+                onResult={(result) => {
+                  if (result.summary || result.text) {
+                    setSummary((result.summary || result.text || "").slice(0, VACANCY_LIMITS.summary));
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <div className="hr-recruit-summary-body">
+            <textarea
+              id="opening-summary"
+              name="summary_display"
+              aria-label="Short summary"
+              value={summary}
+              onChange={(event) => setSummary(event.target.value.slice(0, VACANCY_LIMITS.summary))}
+              rows={3}
+              maxLength={VACANCY_LIMITS.summary}
+              placeholder="e.g. Lead teaching across Primary, mentor staff, and shape classroom practice across both campuses."
+            />
+          </div>
+        </div>
 
         <div className="hr-recruit-editor">
           <div className="hr-recruit-editor-head">
-            <div>
+            <div className="hr-recruit-editor-copy">
               <strong>Job description</strong>
-              <p className="hr-muted" style={{ margin: 0, fontSize: "0.82rem" }}>
-                About the role, responsibilities, requirements, and what KJA offers
-              </p>
+              <p>About the role, responsibilities, requirements, and what KJA offers</p>
             </div>
-            <button
-              type="button"
-              className="hr-btn is-ghost is-compact"
-              onClick={() => {
-                setBody(VACANCY_TEMPLATE);
-                setEditorKey((value) => value + 1);
-              }}
-            >
-              Insert template
-            </button>
+            <div className="hr-recruit-editor-actions">
+              <AiAssistButton
+                className="is-inline"
+                label="Draft with AI"
+                action={aiDraftJobAdvert}
+                getContext={() => {
+                  const departmentId = readField("department_id");
+                  const department =
+                    departments.find((row) => row.id === departmentId)?.name || "";
+                  return {
+                    title: readField("title"),
+                    department,
+                    campus: readField("campus"),
+                    employment_type: readField("employment_type"),
+                    salary: readField("salary"),
+                    openings: readField("openings"),
+                    closes_on: readField("closes_on"),
+                    start_date: readField("start_date"),
+                  };
+                }}
+                onResult={(result) => {
+                  if (result.body) {
+                    setBody(result.body);
+                    setEditorKey((value) => value + 1);
+                  }
+                  if (result.summary) {
+                    setSummary(result.summary.slice(0, VACANCY_LIMITS.summary));
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="hr-btn is-ghost is-compact"
+                onClick={() => {
+                  setBody(VACANCY_TEMPLATE);
+                  setEditorKey((value) => value + 1);
+                }}
+              >
+                Insert template
+              </button>
+            </div>
           </div>
-          <RichTextEditor
-            key={editorKey}
-            initialHtml={body}
-            complex={complex}
-            placeholder="Describe the role, key responsibilities, and what you are looking for…"
-            onUpload={upload}
-            onChange={setBody}
-          />
+          <div className="hr-recruit-editor-banner" role="note">
+            <i className="fa-solid fa-wand-magic-sparkles" aria-hidden="true" />
+            <span>AI draft: review before saving. Publishing updates the public careers listing.</span>
+          </div>
+          <div className="hr-recruit-editor-body">
+            <RichTextEditor
+              key={editorKey}
+              initialHtml={body}
+              complex={complex}
+              placeholder="Describe the role, key responsibilities, and what you are looking for…"
+              onUpload={upload}
+              onChange={setBody}
+            />
+          </div>
         </div>
 
         <label className="hr-recruit-check">

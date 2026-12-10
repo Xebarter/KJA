@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ActionForm } from "@/components/hr/ActionForm";
+import { AiTextField } from "@/components/hr/AiTextField";
 import {
   deleteEmployeeBeneficiary,
   deleteEmployeeNextOfKin,
@@ -12,6 +13,7 @@ import {
   saveEmployeeNextOfKin,
   saveEmployeeReferee,
 } from "@/app/hr/(desk)/actions";
+import { aiDraftDocumentNote, aiDraftEmployeeNotes } from "@/app/hr/(desk)/ai-actions";
 import {
   EMPLOYEE_STATUS_LABELS,
   EMPLOYMENT_LABELS,
@@ -333,10 +335,21 @@ export default async function HrEmployeeDetailPage({ params }: { params: Promise
                 Address
                 <textarea name="address" defaultValue={employee.address || ""} />
               </label>
-              <label>
-                Notes
-                <textarea name="notes" defaultValue={employee.notes || ""} />
-              </label>
+              <AiTextField
+                name="notes"
+                label="Notes"
+                rows={3}
+                defaultValue={employee.notes || ""}
+                action={aiDraftEmployeeNotes}
+                fields={{
+                  employee_name: employee.full_name,
+                  job_title: employee.job_title || "",
+                  campus: employee.campus || "",
+                  status: employee.status || "",
+                  on_probation: Boolean(employee.on_probation),
+                }}
+                contextNames={["job_title", "campus", "status", "on_probation"]}
+              />
               {supervisor ? (
                 <p className="hr-muted" style={{ fontSize: "0.85rem", marginTop: "0.35rem" }}>
                   Reports to {supervisor.full_name}
@@ -564,10 +577,14 @@ export default async function HrEmployeeDetailPage({ params }: { params: Promise
                   Path / reference
                   <input name="storage_path" placeholder="Optional file path or URL" />
                 </label>
-                <label>
-                  Notes
-                  <textarea name="notes" />
-                </label>
+                <AiTextField
+                  name="notes"
+                  label="Notes"
+                  rows={2}
+                  action={aiDraftDocumentNote}
+                  fields={{ employee_name: employee.full_name }}
+                  contextNames={["title", "doc_kind"]}
+                />
                 <div className="hr-form-actions">
                   <button type="submit" className="hr-btn is-primary">
                     Add document

@@ -1,6 +1,9 @@
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ActionForm } from "@/components/hr/ActionForm";
+import { AiTextField } from "@/components/hr/AiTextField";
+import { GoalSuggestField } from "@/components/hr/GoalSuggestField";
 import { saveGoal, savePerformanceCycle, saveReview, toggleGoal } from "@/app/hr/(desk)/actions";
+import { aiDraftReviewSummary } from "@/app/hr/(desk)/ai-actions";
 import { REVIEW_STATUS_LABELS, formatDay, schemaHint, todayKampala } from "@/lib/hr";
 import { requireHr } from "@/lib/hr-access";
 
@@ -228,10 +231,18 @@ export default async function HrPerformancePage() {
                     </select>
                   </label>
                 </div>
-                <label>
-                  Summary
-                  <textarea name="summary" />
-                </label>
+                <AiTextField
+                  name="summary"
+                  label="Summary"
+                  rows={4}
+                  action={aiDraftReviewSummary}
+                  contextNames={["employee_id", "cycle_id", "reviewer_name", "rating"]}
+                  contextMap={{
+                    employee_id: "employee_name",
+                    cycle_id: "cycle_name",
+                  }}
+                  resolveSelectLabels={["employee_id", "cycle_id"]}
+                />
                 <div className="hr-form-actions">
                   <button type="submit" className="hr-btn is-primary">
                     Save review
@@ -294,27 +305,17 @@ export default async function HrPerformancePage() {
           </header>
           <div className="hr-panel-body">
             <ActionForm action={saveGoal}>
-              <label>
-                Review
-                <select name="review_id" required defaultValue="">
-                  <option value="" disabled>
-                    Choose…
-                  </option>
-                  {(reviewsPack.data || []).map((row) => {
-                    const emp = Array.isArray(row.hr_employees) ? row.hr_employees[0] : row.hr_employees;
-                    return (
-                      <option key={row.id} value={row.id}>
-                        {(emp as { full_name?: string } | null)?.full_name || "Employee"} ·{" "}
-                        {REVIEW_STATUS_LABELS[row.status as keyof typeof REVIEW_STATUS_LABELS]}
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
-              <label>
-                Goal
-                <input name="title" required />
-              </label>
+              <GoalSuggestField
+                reviews={(reviewsPack.data || []).map((row) => {
+                  const emp = Array.isArray(row.hr_employees) ? row.hr_employees[0] : row.hr_employees;
+                  const name = (emp as { full_name?: string } | null)?.full_name || "Employee";
+                  return {
+                    id: row.id,
+                    employeeName: name,
+                    label: `${name} · ${REVIEW_STATUS_LABELS[row.status as keyof typeof REVIEW_STATUS_LABELS]}`,
+                  };
+                })}
+              />
               <div className="hr-form-actions">
                 <button type="submit" className="hr-btn is-primary">
                   Add goal

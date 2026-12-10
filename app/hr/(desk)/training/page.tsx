@@ -1,6 +1,8 @@
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ActionForm } from "@/components/hr/ActionForm";
+import { AiTextField } from "@/components/hr/AiTextField";
 import { saveCourse, saveEnrollment } from "@/app/hr/(desk)/actions";
+import { aiDraftCourseDescription, aiDraftEnrollmentNote } from "@/app/hr/(desk)/ai-actions";
 import { ENROLLMENT_STATUS_LABELS, formatDay, schemaHint } from "@/lib/hr";
 import { requireHr } from "@/lib/hr-access";
 
@@ -139,10 +141,13 @@ export default async function HrTrainingPage() {
                     <input name="hours" type="number" min="0" step="0.5" defaultValue="0" />
                   </label>
                 </div>
-                <label>
-                  Description
-                  <textarea name="description" />
-                </label>
+                <AiTextField
+                  name="description"
+                  label="Description"
+                  rows={4}
+                  action={aiDraftCourseDescription}
+                  contextNames={["title", "provider", "hours"]}
+                />
                 <label>
                   <span style={{ display: "flex", gap: "0.45rem", alignItems: "center" }}>
                     <input type="checkbox" name="active" value="1" defaultChecked />
@@ -213,10 +218,18 @@ export default async function HrTrainingPage() {
                     <input type="date" name="completed_on" />
                   </label>
                 </div>
-                <label>
-                  Notes
-                  <textarea name="notes" />
-                </label>
+                <AiTextField
+                  name="notes"
+                  label="Notes"
+                  rows={2}
+                  action={aiDraftEnrollmentNote}
+                  contextNames={["course_id", "employee_id", "status"]}
+                  contextMap={{
+                    course_id: "course_title",
+                    employee_id: "employee_name",
+                  }}
+                  resolveSelectLabels={["course_id", "employee_id"]}
+                />
                 <div className="hr-form-actions">
                   <button type="submit" className="hr-btn is-primary">
                     Enroll

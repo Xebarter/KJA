@@ -1,6 +1,9 @@
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ActionForm } from "@/components/hr/ActionForm";
-import { decideLeaveRequest, saveLeaveRequest } from "@/app/hr/(desk)/actions";
+import { AiTextField } from "@/components/hr/AiTextField";
+import { LeaveDecisionActions } from "@/components/hr/LeaveDecisionActions";
+import { saveLeaveRequest } from "@/app/hr/(desk)/actions";
+import { aiDraftLeaveReason } from "@/app/hr/(desk)/ai-actions";
 import { LEAVE_STATUS_LABELS, formatDay, schemaHint, todayKampala } from "@/lib/hr";
 import { requireHr } from "@/lib/hr-access";
 
@@ -122,22 +125,15 @@ export default async function HrLeavePage() {
                         </td>
                         <td>
                           {row.status === "pending" ? (
-                            <div className="hr-inline-actions">
-                              <ActionForm action={decideLeaveRequest}>
-                                <input type="hidden" name="id" value={row.id} />
-                                <input type="hidden" name="status" value="approved" />
-                                <button type="submit" className="hr-btn is-primary">
-                                  Approve
-                                </button>
-                              </ActionForm>
-                              <ActionForm action={decideLeaveRequest}>
-                                <input type="hidden" name="id" value={row.id} />
-                                <input type="hidden" name="status" value="rejected" />
-                                <button type="submit" className="hr-btn is-danger">
-                                  Reject
-                                </button>
-                              </ActionForm>
-                            </div>
+                            <LeaveDecisionActions
+                              id={row.id}
+                              employeeName={(emp as { full_name?: string } | null)?.full_name || ""}
+                              leaveType={(typ as { name?: string } | null)?.name || ""}
+                              startDate={row.start_date}
+                              endDate={row.end_date}
+                              days={Number(row.days || 0)}
+                              reason={row.reason || ""}
+                            />
                           ) : (
                             <span className="hr-muted">—</span>
                           )}
@@ -203,10 +199,18 @@ export default async function HrLeavePage() {
                     <input type="date" name="end_date" required defaultValue={todayKampala()} />
                   </label>
                 </div>
-                <label>
-                  Reason
-                  <textarea name="reason" />
-                </label>
+                <AiTextField
+                  name="reason"
+                  label="Reason"
+                  rows={3}
+                  action={aiDraftLeaveReason}
+                  contextNames={["employee_id", "leave_type_id", "start_date", "end_date"]}
+                  contextMap={{
+                    employee_id: "employee_name",
+                    leave_type_id: "leave_type",
+                  }}
+                  resolveSelectLabels={["employee_id", "leave_type_id"]}
+                />
                 <div className="hr-form-actions">
                   <button type="submit" className="hr-btn is-primary">
                     Submit request

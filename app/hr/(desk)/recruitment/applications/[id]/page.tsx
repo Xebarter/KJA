@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ActionForm } from "@/components/hr/ActionForm";
+import { ApplicationScreenAssist } from "@/components/hr/ApplicationScreenAssist";
 import { importOnlineApplications } from "@/app/hr/(desk)/actions";
 import { formatDate, formatDateTime, whatsappLink } from "@/lib/applications";
 import {
@@ -15,6 +16,7 @@ import {
 import { interviewLabel, signDocuments } from "@/lib/job-applications-server";
 import { requireHr } from "@/lib/hr-access";
 import { HR_BASE } from "@/lib/hr-nav";
+import { plainText } from "@/lib/newsroom";
 import "@/app/admin/vacancies.css";
 
 export const metadata = { title: "Job application" };
@@ -47,7 +49,7 @@ export default async function HrRecruitmentApplicationPage({ params }: { params:
     app.vacancy_id
       ? auth.supabase
           .from("hr_job_openings")
-          .select("id, title, number")
+          .select("id, title, number, summary, body")
           .eq("vacancy_id", app.vacancy_id)
           .order("created_at", { ascending: false })
           .limit(1)
@@ -137,6 +139,24 @@ export default async function HrRecruitmentApplicationPage({ params }: { params:
 
       <div className="hr-split">
         <div style={{ display: "grid", gap: "0.85rem" }}>
+          <ApplicationScreenAssist
+            roleTitle={opening?.title || role}
+            roleSummary={opening?.summary || undefined}
+            roleBodyExcerpt={opening?.body ? plainText(opening.body).slice(0, 4000) : undefined}
+            applicantName={app.full_name}
+            qualification={app.qualification || undefined}
+            experience={app.experience || undefined}
+            campus={app.campus || undefined}
+            coverLetter={app.cover_letter || undefined}
+            currentPosition={app.current_position || undefined}
+            openingId={opening?.id || null}
+            jobApplicationId={app.id}
+            email={app.email}
+            phone={app.phone}
+            inPipeline={inPipeline}
+            currentStage={candidate?.stage || null}
+          />
+
           <section className="hr-panel">
             <header className="hr-panel-head">
               <div>
