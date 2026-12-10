@@ -47,11 +47,20 @@ export function AiTextField({
     if (!form) return out;
     for (const fieldName of contextNames) {
       const el = form.elements.namedItem(fieldName);
-      if (!el || !("value" in el)) continue;
+      if (!el) continue;
       const key = contextMap?.[fieldName] || fieldName;
-      let val = String((el as HTMLInputElement).value || "");
-      if (resolveSelectLabels.includes(fieldName) && el instanceof HTMLSelectElement) {
-        val = el.selectedOptions[0]?.text?.trim() || val;
+      let val = "";
+      if (el instanceof HTMLSelectElement) {
+        val = resolveSelectLabels.includes(fieldName)
+          ? el.selectedOptions[0]?.text?.trim() || el.value
+          : el.value;
+      } else if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        val = el.value;
+      } else if ("value" in el) {
+        // RadioNodeList and other named collections expose `.value`
+        val = String((el as { value: string }).value || "");
+      } else {
+        continue;
       }
       out[key] = val;
     }
