@@ -36,7 +36,7 @@ export async function loadCampusScopes(
   supabase: SupabaseClient,
   profileId: string,
   role: string | null | undefined,
-  dashboards: CampusDashboardId[] = ["admin", "admissions", "accounts", "academics", "store", "library"],
+  dashboards: CampusDashboardId[] = ["admin", "admissions", "accounts", "academics", "store", "library", "clubs", "hr"],
 ): Promise<CampusScopeMap> {
   const out: CampusScopeMap = {};
   if (role === "admin") {

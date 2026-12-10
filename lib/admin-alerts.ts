@@ -258,7 +258,8 @@ async function attachmentsFor(input: JobAlertInput) {
 
 function jobAlert(input: JobAlertInput, attachments: EmailAttachment[]): Alert {
   const site = siteUrl();
-  const href = `${site}/admin/content/vacancies/applications/${input.id}`;
+  const adminHref = `${site}/admin/content/vacancies/applications/${input.id}`;
+  const hrHref = `${site}/hr/recruitment`;
   const attachedNames = new Set(attachments.map((file) => file.filename));
   const letter = input.coverLetter.trim();
   const preview = letter.length > COVER_LETTER_PREVIEW ? `${letter.slice(0, COVER_LETTER_PREVIEW).trimEnd()}…` : letter;
@@ -275,7 +276,7 @@ function jobAlert(input: JobAlertInput, attachments: EmailAttachment[]): Alert {
       badge: { label: "New applicant", tone: "navy" },
       title: "New job application",
       intro: input.vacancyId
-        ? `${input.fullName} has applied for the ${input.role} position through the careers page.${attachments.length ? " Their documents are attached to this email." : ""}`
+        ? `${input.fullName} has applied for the ${input.role} position through the careers page.${attachments.length ? " Their documents are attached to this email." : ""} Linked HR openings receive them in the recruitment pipeline automatically.`
         : `${input.fullName} has sent a general application through the careers page, not tied to a specific vacancy.${attachments.length ? " Their documents are attached to this email." : ""}`,
       spotlight: {
         eyebrow: `Applying for ${input.role}`,
@@ -317,15 +318,18 @@ function jobAlert(input: JobAlertInput, attachments: EmailAttachment[]): Alert {
           })),
         },
       ],
-      quote: preview ? { title: "Cover letter", body: preview, more: { label: "Read the full application", href } } : null,
-      primary: { label: "Review the applicant", href },
-      quickLinks: contactLinks(input.fullName, input.email, input.phone),
+      quote: preview ? { title: "Cover letter", body: preview, more: { label: "Read the full application", href: adminHref } } : null,
+      primary: { label: "Open HR recruitment", href: hrHref },
+      quickLinks: [
+        { label: "Application detail", href: adminHref },
+        ...contactLinks(input.fullName, input.email, input.phone),
+      ],
       steps: {
         title: "Suggested next steps",
         items: [
-          "Read the CV and cover letter, then rate the applicant on their dashboard page.",
-          "Move them to Reviewing or Shortlisted so the hiring board stays up to date.",
-          "Use the ready-made replies on their page to acknowledge, invite to interview or decline.",
+          "Open HR Management → Recruitment to move them through the hiring pipeline.",
+          "Review the CV and cover letter on the application detail page.",
+          "Use ready-made replies there to acknowledge, invite to interview, or decline.",
         ],
       },
       reference: jobReference(input.id),

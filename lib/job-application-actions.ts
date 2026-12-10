@@ -7,6 +7,7 @@ import { notifyJobApplication } from "@/lib/admin-alerts";
 import { loadPeople, requireAdmin } from "@/lib/admin-applications";
 import { formatDateTime, fromKampalaInput } from "@/lib/applications";
 import { kampalaClock } from "@/lib/events-calendar";
+import { autoImportJobApplicationToHr } from "@/lib/hr-careers";
 import {
   CV_TYPES,
   EXPERIENCE_LEVELS,
@@ -25,6 +26,7 @@ import {
 } from "@/lib/job-applications";
 import { JOB_BUCKET } from "@/lib/job-applications-server";
 import { createClient } from "@/lib/supabase/server";
+import { serviceClient } from "@/lib/supabase/service";
 import { mirrorJobLogs } from "@/lib/system-logs";
 
 type DbError = { code?: string; message: string } | null;
@@ -71,7 +73,7 @@ function signatureMatches(bytes: Uint8Array, type: string) {
 async function checkFile(file: File, allowed: string[], label: string) {
   const type = fileType(file.name, file.type);
   if (!allowed.includes(type)) {
-    return { error: `${label} must be ${allowed.length > CV_TYPES.length ? "a PDF, Word document, JPG or PNG" : "a PDF or Word document"}.` };
+    return { error: `${label} must be a PDF, Word document, JPG or PNG.` };
   }
   if (file.size > MAX_FILE_BYTES) return { error: `${label} is larger than 5 MB. Please upload a smaller file.` };
   const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
@@ -177,6 +179,32 @@ export async function submitJobApplication(formData: FormData): Promise<JobActio
     if (error.code === "42501") return { error: "This role is no longer taking applications. You can still send a general application." };
     return { error: "We couldn't send your application right now. Please try again in a moment." };
   }
+  // Drop the applicant into the HR pipeline when this vacancy is linked to an opening.
+  const importer = serviceClient() || supabase;
+  void autoImportJobApplicationToHr(importer, {
+    id,
+    vacancy_id: vacancyId,
+    vacancy_title: vacancyTitle,
+    full_name: fullName,
+    email,
+    phone,
+    cover_letter: coverLetter,
+    qualification,
+    experience,
+    campus,
+  })
+    .then((result) => {
+      if (result.imported) {
+        try {
+          revalidatePath("/hr/recruitment");
+          revalidatePath("/hr", "layout");
+        } catch {
+          /* ignore outside request scope */
+        }
+      }
+    })
+    .catch((error) => console.error("[job-applications] HR import failed", error));
+
   notifyJobApplication({
     id,
     vacancyId,

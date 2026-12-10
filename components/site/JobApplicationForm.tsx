@@ -31,7 +31,7 @@ const PHONE = /^\+?[\d\s()-]{7,20}$/;
 
 function checkFile(file: File, allowed: string[]) {
   if (!allowed.includes(fileType(file.name, file.type))) {
-    return allowed.length > CV_TYPES.length ? "Use a PDF, Word document, JPG or PNG." : "Use a PDF or Word document.";
+    return "Use a PDF, Word document, JPG or PNG.";
   }
   if (file.size > MAX_FILE_BYTES) return `${file.name} is larger than 5 MB.`;
   return "";
@@ -368,7 +368,7 @@ export function JobApplicationForm({
                 <FileChip file={cv} label="CV" onRemove={() => setCv(null)} />
               </ul>
             ) : (
-              <Drop id="ja-cv" accept={CV_ACCEPT} title="Upload your CV" hint="PDF or Word, up to 5 MB" invalid={Boolean(errors.cv)} describedBy={errors.cv ? "ja-cv-error" : undefined} onFiles={addCv} />
+              <Drop id="ja-cv" accept={CV_ACCEPT} title="Upload your CV" hint="PDF, Word or image, up to 5 MB" invalid={Boolean(errors.cv)} describedBy={errors.cv ? "ja-cv-error" : undefined} onFiles={addCv} />
             )}
             {error("cv")}
           </div>

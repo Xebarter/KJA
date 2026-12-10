@@ -175,6 +175,7 @@ export async function middleware(request: NextRequest) {
       dest.startsWith("/library") ||
       dest.startsWith("/store") ||
       dest.startsWith("/clubs") ||
+      dest.startsWith("/hr") ||
       dest.startsWith("/teacher")
     );
   }
@@ -337,6 +338,8 @@ export const config = {
     "/store/:path*",
     "/clubs",
     "/clubs/:path*",
+    "/hr",
+    "/hr/:path*",
     "/teacher",
     "/teacher/:path*",
     "/choose-dashboard",

@@ -23,7 +23,7 @@ export function campusFromFormValue(raw: string): CampusId | null {
   return isCampusId(trimmed) ? trimmed : null;
 }
 
-export const CAMPUS_DASHBOARDS = ["admin", "admissions", "accounts", "academics", "store", "library", "clubs"] as const;
+export const CAMPUS_DASHBOARDS = ["admin", "admissions", "accounts", "academics", "store", "library", "clubs", "hr"] as const;
 export type CampusDashboardId = (typeof CAMPUS_DASHBOARDS)[number];
 
 export function isCampusId(value: string): value is CampusId {

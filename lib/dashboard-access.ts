@@ -5,10 +5,11 @@ import { ACCOUNTS_BASE, accountsNav } from "@/lib/accounts-nav";
 import { LIBRARY_BASE, libraryNav } from "@/lib/library-nav";
 import { OFFICE_BASE, officeNav } from "@/lib/office-nav";
 import { CLUBS_BASE, clubsNav } from "@/lib/clubs-nav";
+import { HR_BASE, hrNav } from "@/lib/hr-nav";
 import { STORE_BASE, storeNav } from "@/lib/store-nav";
 import { safeNext } from "@/lib/safe-next";
 
-export const DASHBOARDS = ["admin", "admissions", "accounts", "academics", "library", "store", "clubs"] as const;
+export const DASHBOARDS = ["admin", "admissions", "accounts", "academics", "library", "store", "clubs", "hr"] as const;
 export type DashboardId = (typeof DASHBOARDS)[number];
 
 export type Grant = { dashboard: DashboardId; pages: string[] };
@@ -65,6 +66,12 @@ export const DASHBOARD_META: Record<DashboardId, { label: string; description: s
     description: "Club catalogue, consents, timetable, attendance, and club reports.",
     href: CLUBS_BASE,
     icon: "fa-puzzle-piece",
+  },
+  hr: {
+    label: "HR Management",
+    description: "Employees, leave, payroll, recruitment, and people operations.",
+    href: HR_BASE,
+    icon: "fa-people-group",
   },
 };
 
@@ -155,6 +162,11 @@ export const DASHBOARD_PAGES: Record<DashboardId, DashboardPage[]> = {
     timetable: [`${CLUBS_BASE}/sessions`],
     reports: [`${CLUBS_BASE}/reports`, `${CLUBS_BASE}/roll`],
   }),
+  hr: navPages(HR_BASE, hrNav, {
+    employees: [`${HR_BASE}/employees`],
+    payroll: [`${HR_BASE}/payroll`],
+    recruitment: [`${HR_BASE}/recruitment`],
+  }),
 };
 
 export function isDashboardId(value: string): value is DashboardId {
@@ -180,7 +192,8 @@ export function legacyGrants(role: string | null | undefined): Grant[] {
     role === "academics" ||
     role === "library" ||
     role === "store" ||
-    role === "clubs"
+    role === "clubs" ||
+    role === "hr"
   ) {
     return [{ dashboard: role, pages: [] }];
   }
@@ -193,7 +206,7 @@ export function isFullAdmin(grants: Grant[]) {
 
 export function roleForGrants(
   grants: Grant[],
-): "admin" | "admissions" | "accounts" | "academics" | "library" | "store" | "clubs" | "officer" {
+): "admin" | "admissions" | "accounts" | "academics" | "library" | "store" | "clubs" | "hr" | "officer" {
   if (isFullAdmin(grants)) return "admin";
   const ids = [...new Set(grants.map((grant) => grant.dashboard))];
   if (ids.length === 1 && ids[0] !== "admin") return ids[0];
@@ -221,6 +234,7 @@ export function dashboardForPath(pathname: string): DashboardId | null {
   if (path === LIBRARY_BASE || path.startsWith(`${LIBRARY_BASE}/`)) return "library";
   if (path === STORE_BASE || path.startsWith(`${STORE_BASE}/`)) return "store";
   if (path === CLUBS_BASE || path.startsWith(`${CLUBS_BASE}/`)) return "clubs";
+  if (path === HR_BASE || path.startsWith(`${HR_BASE}/`)) return "hr";
   return null;
 }
 
@@ -343,6 +357,7 @@ const PAGE_IDS: Record<DashboardId, Set<string>> = {
   library: new Set(DASHBOARD_PAGES.library.map((page) => page.id)),
   store: new Set(DASHBOARD_PAGES.store.map((page) => page.id)),
   clubs: new Set(DASHBOARD_PAGES.clubs.map((page) => page.id)),
+  hr: new Set(DASHBOARD_PAGES.hr.map((page) => page.id)),
 };
 
 /** Form fields: `full=1`, or `grant=accounts:*` / `grant=accounts:invoices`. */

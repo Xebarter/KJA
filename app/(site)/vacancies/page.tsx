@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { InfoCrumbs } from "@/components/site/InfoParts";
-import { Prose } from "@/components/site/Views";
 import { composeCareers } from "@/lib/contact-pages";
 import { findBySlug, getContent } from "@/lib/content";
 import { kampalaClock } from "@/lib/events-calendar";
@@ -31,6 +30,10 @@ function applyHref(role: { id?: string; title: string; apply_email?: string | nu
   return role.id && /^[0-9a-f-]{36}$/i.test(role.id)
     ? `/vacancies/apply?role=${role.id}`
     : mailto(role.apply_email || email, `Application: ${role.title}`);
+}
+
+function roleHref(role: { id?: string; title: string; apply_email?: string | null }, email: string) {
+  return role.id && /^[0-9a-f-]{36}$/i.test(role.id) ? `/vacancies/${role.id}` : applyHref(role, email);
 }
 
 export default async function VacanciesPage() {
@@ -105,31 +108,33 @@ export default async function VacanciesPage() {
           <h2 className="kja-ab-title">Current <span>vacancies</span></h2>
         </div>
         {count ? (
-          <div className="kja-ct-roles">
+          <div className="kja-ct-roles kja-ct-roles--cards">
             {data.openings.map((role) => (
-              <article className="kja-ct-role" key={role.id || role.title}>
+              <article className="kja-ct-role kja-ct-role--card" key={role.id || role.title}>
                 <div className="kja-ct-role-head">
                   <span className="kja-ct-role-icon" aria-hidden="true"><i className="fas fa-briefcase" /></span>
                   <div>
-                    <h3>{role.title}</h3>
+                    <h3>
+                      <Link href={roleHref(role, data.email)}>{role.title}</Link>
+                    </h3>
                     <ul className="kja-ct-role-meta">
                       {role.employment_type ? <li><i className="far fa-clock" aria-hidden="true" /> {role.employment_type}</li> : null}
                       {role.location ? <li><i className="fas fa-location-dot" aria-hidden="true" /> {role.location}</li> : null}
                       {role.department ? <li><i className="fas fa-sitemap" aria-hidden="true" /> {role.department}</li> : null}
                       {role.positions && role.positions > 1 ? <li><i className="fas fa-users" aria-hidden="true" /> {role.positions} positions</li> : null}
-                      {role.start_date ? <li><i className="fas fa-flag-checkered" aria-hidden="true" /> Starts {formatEventDate(role.start_date)}</li> : null}
                       {role.salary ? <li><i className="fas fa-money-bill-wave" aria-hidden="true" /> {role.salary}</li> : null}
                       {role.closes_on ? <li><i className="far fa-calendar" aria-hidden="true" /> Apply by {formatEventDate(role.closes_on)}</li> : null}
                     </ul>
                   </div>
                 </div>
                 {role.summary ? <p className="kja-ct-role-summary">{role.summary}</p> : null}
-                {role.body ? <div className="kja-ct-role-body"><Prose html={role.body} /></div> : null}
                 <div className="kja-ct-role-foot">
+                  <Link href={roleHref(role, data.email)} className="kja-ct-submit kja-ct-role-apply is-secondary">
+                    View role <i className="fas fa-arrow-right" aria-hidden="true" />
+                  </Link>
                   <a href={applyHref(role, data.email)} className="kja-ct-submit kja-ct-role-apply">
-                    Apply for this role <i className="fas fa-arrow-right" aria-hidden="true" />
+                    Apply online <i className="fas fa-file-arrow-up" aria-hidden="true" />
                   </a>
-                  <span><i className="fas fa-file-arrow-up" aria-hidden="true" /> Apply online with your CV. It takes about 5 minutes.</span>
                 </div>
               </article>
             ))}
@@ -163,7 +168,7 @@ export default async function VacanciesPage() {
             </div>
           </div>
           <ol className="kja-ip-visit-list kja-ct-apply-steps">
-            <li><i className="fas fa-file-lines" aria-hidden="true" /><span><strong>Prepare your documents</strong>Your CV as a PDF or Word file, plus any academic and teaching certificates.</span></li>
+            <li><i className="fas fa-file-lines" aria-hidden="true" /><span><strong>Prepare your documents</strong>Your CV as a PDF, Word, or image file, plus certificates (PDF, Word, JPG or PNG).</span></li>
             <li><i className="fas fa-paper-plane" aria-hidden="true" /><span><strong>Apply online</strong>Pick the role and your preferred campus, upload your documents and submit.</span></li>
             <li><i className="fas fa-user-check" aria-hidden="true" /><span><strong>Hear from our team</strong>We review every application and get in touch about next steps.</span></li>
           </ol>

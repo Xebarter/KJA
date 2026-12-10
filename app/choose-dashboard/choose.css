@@ -275,6 +275,10 @@
   --accent: #7a445a;
   --accent-wash: rgba(122, 68, 90, 0.1);
 }
+.cd-btn.is-hr {
+  --accent: #355978;
+  --accent-wash: rgba(53, 89, 120, 0.11);
+}
 
 .cd-btn:hover,
 .cd-btn:focus-visible {

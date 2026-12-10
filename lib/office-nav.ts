@@ -15,6 +15,7 @@ export const ROLE_LABELS: Record<string, string> = {
   library: "Librarian",
   store: "Store officer",
   clubs: "Clubs officer",
+  hr: "HR officer",
   officer: "Team member",
   staff: "Teacher",
 };

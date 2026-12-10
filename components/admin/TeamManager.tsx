@@ -26,7 +26,7 @@ export type TeamPerson = {
   fullAdmin: boolean;
   grants: Grant[];
   libraries: LibraryId[];
-  /** Per-desk geographic campuses (admin/admissions/accounts/academics/store). */
+  /** Per-desk geographic campuses (admin/admissions/accounts/academics/store/library/clubs/hr). */
   campuses: Partial<Record<CampusDashboardId, CampusId[]>>;
 };
 
@@ -63,6 +63,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "library", label: "Library" },
   { id: "store", label: "Store" },
   { id: "clubs", label: "Clubs" },
+  { id: "hr", label: "HR Management" },
 ];
 
 const nf = (value: number) => value.toLocaleString("en-GB");
@@ -76,6 +77,7 @@ function emptySelection(): Selection {
     library: { all: false, pages: [] },
     store: { all: false, pages: [] },
     clubs: { all: false, pages: [] },
+    hr: { all: false, pages: [] },
   };
 }
 
@@ -217,6 +219,7 @@ export function TeamManager({
       library: 0,
       store: 0,
       clubs: 0,
+      hr: 0,
     };
     for (const person of people) {
       for (const grant of person.grants) tally[grant.dashboard] += 1;

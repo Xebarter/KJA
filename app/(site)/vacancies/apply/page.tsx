@@ -78,8 +78,8 @@ export default async function ApplyForJobPage({ searchParams }: { searchParams: 
             <aside className="kja-ip-glass kja-ct-glass" aria-label="Before you start">
               <span className="kja-ip-glass-label">Before you start</span>
               <ul className="kja-ip-glass-list">
-                <li><span><i className="fas fa-file-lines" aria-hidden="true" /> Your CV</span><strong><small>PDF or</small> Word</strong></li>
-                <li><span><i className="fas fa-award" aria-hidden="true" /> Certificates</span><strong><small>up to</small> 3 files</strong></li>
+                <li><span><i className="fas fa-file-lines" aria-hidden="true" /> Your CV</span><strong><small>PDF, Word or</small> image</strong></li>
+                <li><span><i className="fas fa-award" aria-hidden="true" /> Certificates</span><strong><small>up to</small> 5 files</strong></li>
                 <li><span><i className="fas fa-pen-nib" aria-hidden="true" /> A short note</span><strong><small>about</small> you</strong></li>
               </ul>
               <div className="kja-ip-glass-foot">

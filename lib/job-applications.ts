@@ -29,14 +29,16 @@ export const QUALIFICATIONS = [
 export const EXPERIENCE_LEVELS = ["Less than 1 year", "1–2 years", "3–5 years", "6–10 years", "More than 10 years"];
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
-export const MAX_SUPPORTING = 3;
+export const MAX_SUPPORTING = 5;
 export const CV_TYPES = [
   "application/pdf",
   "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "image/jpeg",
+  "image/png",
 ];
-export const SUPPORTING_TYPES = [...CV_TYPES, "image/jpeg", "image/png"];
-export const CV_ACCEPT = ".pdf,.doc,.docx";
+export const SUPPORTING_TYPES = [...CV_TYPES];
+export const CV_ACCEPT = ".pdf,.doc,.docx,.jpg,.jpeg,.png";
 export const SUPPORTING_ACCEPT = ".pdf,.doc,.docx,.jpg,.jpeg,.png";
 
 const EXTENSION_TYPES: Record<string, string> = {
