@@ -1,11 +1,33 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { HrBriefingPanel } from "@/components/hr/HrBriefingPanel";
-import { formatDay, money, schemaHint, todayKampala } from "@/lib/hr";
+import { initials } from "@/lib/applications";
+import {
+  EMPLOYEE_STATUS_LABELS,
+  LEAVE_STATUS_LABELS,
+  formatDay,
+  money,
+  schemaHint,
+  todayKampala,
+  type EmployeeStatus,
+  type LeaveStatus,
+} from "@/lib/hr";
 import { requireHr } from "@/lib/hr-access";
 import { HR_BASE } from "@/lib/hr-nav";
 
 export const metadata = { title: "Overview" };
+
+function leaveChipClass(status: string) {
+  if (status === "approved") return "ok";
+  if (status === "pending") return "warn";
+  return "danger";
+}
+
+function employeeChipClass(status: string) {
+  if (status === "active") return "ok";
+  if (status === "on_leave") return "warn";
+  return "danger";
+}
 
 export default async function HrOverviewPage() {
   const auth = await requireHr();
@@ -47,29 +69,107 @@ export default async function HrOverviewPage() {
   const payrollMass = employees
     .filter((row) => row.status !== "terminated")
     .reduce((sum, row) => sum + Number(row.base_salary || 0), 0);
+  const headcount = employeesPack.count ?? employees.length;
+  const onLeaveCount = onLeave.count ?? 0;
+  const pendingLeaveCount = pendingLeave.count ?? 0;
+  const draftPayrollCount = draftPayroll.count ?? 0;
+  const openRolesCount = openRoles.count ?? 0;
+  const leaveRows = recentLeave.data || [];
+  const peopleRows = recentEmployees.data || [];
+
   const briefingMetrics = {
-    headcount: employeesPack.count ?? employees.length,
-    on_leave: onLeave.count ?? 0,
-    open_roles: openRoles.count ?? 0,
-    live_vacancies: openRoles.count ?? 0,
-    pending_leave: pendingLeave.count ?? 0,
-    draft_payroll: draftPayroll.count ?? 0,
+    headcount,
+    on_leave: onLeaveCount,
+    open_roles: openRolesCount,
+    live_vacancies: openRolesCount,
+    pending_leave: pendingLeaveCount,
+    draft_payroll: draftPayrollCount,
     leave_days_used: 0,
     departments: [] as Array<{ name: string; count: number }>,
     campuses: [] as Array<{ name: string; count: number }>,
   };
 
+  const attention = [
+    pendingLeaveCount
+      ? {
+          href: `${HR_BASE}/leave`,
+          icon: "fa-calendar-check",
+          label: "Leave waiting",
+          value: pendingLeaveCount,
+          hint: pendingLeaveCount === 1 ? "1 request to review" : `${pendingLeaveCount} requests to review`,
+          tone: "warn" as const,
+        }
+      : null,
+    draftPayrollCount
+      ? {
+          href: `${HR_BASE}/payroll`,
+          icon: "fa-money-check-dollar",
+          label: "Draft payroll",
+          value: draftPayrollCount,
+          hint: draftPayrollCount === 1 ? "1 run still open" : `${draftPayrollCount} runs still open`,
+          tone: "info" as const,
+        }
+      : null,
+  ].filter(Boolean) as Array<{
+    href: string;
+    icon: string;
+    label: string;
+    value: number;
+    hint: string;
+    tone: "warn" | "info";
+  }>;
+
+  const shortcuts = [
+    {
+      href: `${HR_BASE}/employees`,
+      icon: "fa-id-badge",
+      title: "Employees",
+      blurb: "Add records, update roles, open profiles",
+    },
+    {
+      href: `${HR_BASE}/leave`,
+      icon: "fa-calendar-days",
+      title: "Leave",
+      blurb: "Approve requests and check balances",
+    },
+    {
+      href: `${HR_BASE}/attendance`,
+      icon: "fa-user-check",
+      title: "Attendance",
+      blurb: "Mark present, late, or absent",
+    },
+    {
+      href: `${HR_BASE}/payroll`,
+      icon: "fa-money-check-dollar",
+      title: "Payroll",
+      blurb: "Build and post monthly runs",
+    },
+    {
+      href: `${HR_BASE}/recruitment`,
+      icon: "fa-user-plus",
+      title: "Recruitment",
+      blurb: "Openings, pipeline, and offers",
+    },
+    {
+      href: `${HR_BASE}/reports`,
+      icon: "fa-chart-column",
+      title: "Reports",
+      blurb: "Headcount, leave, and exports",
+    },
+  ];
+
   return (
-    <div className="app-page ofc-page hr-page">
+    <div className="app-page ofc-page hr-page hr-overview">
       <PageHeader
         kicker="Desk"
         icon="fa-people-group"
-        title="HR Management"
-        description="People, leave, payroll, and hiring — calm operations for the whole school team."
+        title="Overview"
+        description={`People operations for today · ${formatDay(today)}`}
         actions={
           <>
             <Link className="admin-hero-btn" href={`${HR_BASE}/leave`}>
               Leave queue
+              {pendingLeaveCount ? <em className="hr-overview-badge">{pendingLeaveCount}</em> : null}
             </Link>
             <Link className="admin-hero-btn is-primary" href={`${HR_BASE}/employees`}>
               Employees
@@ -88,57 +188,94 @@ export default async function HrOverviewPage() {
         </div>
       ) : null}
 
-      <HrBriefingPanel metrics={briefingMetrics} />
+      {attention.length ? (
+        <section className="hr-overview-attention" aria-label="Needs attention">
+          {attention.map((item) => (
+            <Link key={item.href + item.label} href={item.href} className={`hr-overview-attention-card is-${item.tone}`}>
+              <span className="hr-overview-attention-icon" aria-hidden="true">
+                <i className={`fa-solid ${item.icon}`} />
+              </span>
+              <span className="hr-overview-attention-copy">
+                <strong>{item.label}</strong>
+                <em>{item.hint}</em>
+              </span>
+              <span className="hr-overview-attention-value">{item.value}</span>
+              <i className="fa-solid fa-chevron-right hr-overview-attention-go" aria-hidden="true" />
+            </Link>
+          ))}
+        </section>
+      ) : (
+        <section className="hr-overview-calm" aria-label="Status">
+          <i className="fa-solid fa-circle-check" aria-hidden="true" />
+          <div>
+            <strong>All clear for now</strong>
+            <p>No leave approvals or draft payroll runs waiting.</p>
+          </div>
+        </section>
+      )}
 
-      <div className="hr-kpis">
-        <div className="hr-kpi">
+      <div className="hr-kpis hr-overview-kpis">
+        <Link href={`${HR_BASE}/employees`} className="hr-kpi hr-kpi-link">
           <span>Headcount</span>
-          <strong>{employeesPack.count ?? employees.length}</strong>
-          <em>{active} active · as of {formatDay(today)}</em>
-        </div>
-        <div className="hr-kpi">
+          <strong>{headcount}</strong>
+          <em>
+            {active} active · as of {formatDay(today)}
+          </em>
+        </Link>
+        <Link href={`${HR_BASE}/leave`} className="hr-kpi hr-kpi-link">
           <span>On leave</span>
-          <strong>{onLeave.count ?? 0}</strong>
-          <em>{pendingLeave.count ?? 0} awaiting approval</em>
-        </div>
-        <div className="hr-kpi">
+          <strong>{onLeaveCount}</strong>
+          <em>{pendingLeaveCount ? `${pendingLeaveCount} awaiting approval` : "No approvals waiting"}</em>
+        </Link>
+        <Link href={`${HR_BASE}/recruitment`} className="hr-kpi hr-kpi-link">
           <span>Open roles</span>
-          <strong>{openRoles.count ?? 0}</strong>
-          <em>{draftPayroll.count ?? 0} draft payroll runs</em>
-        </div>
-        <div className="hr-kpi">
+          <strong>{openRolesCount}</strong>
+          <em>{openRolesCount ? "Live vacancies on careers" : "No live vacancies"}</em>
+        </Link>
+        <Link href={`${HR_BASE}/payroll`} className="hr-kpi hr-kpi-link">
           <span>Salary mass</span>
           <strong className="hr-money">{money(payrollMass, currency)}</strong>
           <em>Active + on leave base pay</em>
-        </div>
+        </Link>
       </div>
 
-      <div className="hr-grid">
+      <div className="hr-overview-main">
         <section className="hr-panel">
           <header className="hr-panel-head">
             <div>
               <h2>Recent leave</h2>
               <p>Latest requests across the team</p>
             </div>
-            <Link href={`${HR_BASE}/leave`}>View all</Link>
+            <Link className="hr-overview-panel-link" href={`${HR_BASE}/leave`}>
+              View all
+              <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+            </Link>
           </header>
           <div className="hr-panel-body">
-            {(recentLeave.data || []).length ? (
-              <ul className="hr-list-compact">
-                {(recentLeave.data || []).map((row) => {
+            {leaveRows.length ? (
+              <ul className="hr-list-compact hr-overview-list">
+                {leaveRows.map((row) => {
                   const emp = Array.isArray(row.hr_employees) ? row.hr_employees[0] : row.hr_employees;
                   const typ = Array.isArray(row.hr_leave_types) ? row.hr_leave_types[0] : row.hr_leave_types;
+                  const name = (emp as { full_name?: string } | null)?.full_name || "Employee";
+                  const leaveType = (typ as { name?: string } | null)?.name || "Leave";
+                  const status = row.status as LeaveStatus;
                   return (
                     <li key={row.id}>
-                      <div>
-                        <strong>{(emp as { full_name?: string } | null)?.full_name || "Employee"}</strong>
-                        <div className="hr-muted" style={{ fontSize: "0.82rem" }}>
-                          {(typ as { name?: string } | null)?.name || "Leave"} · {formatDay(row.start_date)} –{" "}
-                          {formatDay(row.end_date)}
+                      <div className="hr-who">
+                        <span className="hr-avatar" aria-hidden="true">
+                          {initials(name)}
+                        </span>
+                        <div>
+                          <strong>{name}</strong>
+                          <span>
+                            {leaveType} · {formatDay(row.start_date)} – {formatDay(row.end_date)}
+                            {row.days != null ? ` · ${row.days}d` : ""}
+                          </span>
                         </div>
                       </div>
-                      <span className={`hr-chip is-${row.status === "approved" ? "ok" : row.status === "pending" ? "warn" : "danger"}`}>
-                        {row.status}
+                      <span className={`hr-chip is-${leaveChipClass(status)}`}>
+                        {LEAVE_STATUS_LABELS[status] || status}
                       </span>
                     </li>
                   );
@@ -156,32 +293,23 @@ export default async function HrOverviewPage() {
         <section className="hr-panel">
           <header className="hr-panel-head">
             <div>
-              <h2>Quick links</h2>
-              <p>Jump into the common workflows</p>
+              <h2>Shortcuts</h2>
+              <p>Jump into everyday workflows</p>
             </div>
           </header>
           <div className="hr-panel-body">
-            <div className="hr-links">
-              <Link href={`${HR_BASE}/employees`}>
-                <i className="fa-solid fa-id-badge" aria-hidden="true" />
-                <span>Add or update employees</span>
-              </Link>
-              <Link href={`${HR_BASE}/attendance`}>
-                <i className="fa-solid fa-user-check" aria-hidden="true" />
-                <span>Mark staff attendance</span>
-              </Link>
-              <Link href={`${HR_BASE}/payroll`}>
-                <i className="fa-solid fa-money-check-dollar" aria-hidden="true" />
-                <span>Create a payroll run</span>
-              </Link>
-              <Link href={`${HR_BASE}/recruitment`}>
-                <i className="fa-solid fa-user-plus" aria-hidden="true" />
-                <span>Manage openings & candidates</span>
-              </Link>
-              <Link href={`${HR_BASE}/reports`}>
-                <i className="fa-solid fa-chart-column" aria-hidden="true" />
-                <span>Headcount & leave reports</span>
-              </Link>
+            <div className="hr-overview-shortcuts">
+              {shortcuts.map((item) => (
+                <Link key={item.href} href={item.href} className="hr-overview-shortcut">
+                  <span className="hr-overview-shortcut-icon" aria-hidden="true">
+                    <i className={`fa-solid ${item.icon}`} />
+                  </span>
+                  <span>
+                    <strong>{item.title}</strong>
+                    <em>{item.blurb}</em>
+                  </span>
+                </Link>
+              ))}
             </div>
           </div>
         </section>
@@ -193,9 +321,12 @@ export default async function HrOverviewPage() {
             <h2>Newest people</h2>
             <p>Recently added employee records</p>
           </div>
-          <Link href={`${HR_BASE}/employees`}>Directory</Link>
+          <Link className="hr-overview-panel-link" href={`${HR_BASE}/employees`}>
+            Directory
+            <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+          </Link>
         </header>
-        <div className="hr-table-wrap" style={{ border: "none", boxShadow: "none", borderRadius: 0 }}>
+        <div className="hr-table-wrap hr-overview-table">
           <table className="hr-table">
             <thead>
               <tr>
@@ -207,20 +338,26 @@ export default async function HrOverviewPage() {
               </tr>
             </thead>
             <tbody>
-              {(recentEmployees.data || []).length ? (
-                (recentEmployees.data || []).map((row) => {
+              {peopleRows.length ? (
+                peopleRows.map((row) => {
                   const dept = Array.isArray(row.hr_departments) ? row.hr_departments[0] : row.hr_departments;
+                  const status = row.status as EmployeeStatus;
                   return (
                     <tr key={row.id}>
                       <td>
-                        <Link href={`${HR_BASE}/employees/${row.id}`}>{row.full_name}</Link>
+                        <Link href={`${HR_BASE}/employees/${row.id}`} className="hr-who">
+                          <span className="hr-avatar" aria-hidden="true">
+                            {initials(row.full_name)}
+                          </span>
+                          <strong>{row.full_name}</strong>
+                        </Link>
                       </td>
                       <td>{row.job_title || "—"}</td>
                       <td>{(dept as { name?: string } | null)?.name || "—"}</td>
                       <td>{formatDay(row.hire_date)}</td>
                       <td>
-                        <span className={`hr-chip is-${row.status === "active" ? "ok" : row.status === "on_leave" ? "warn" : "danger"}`}>
-                          {row.status}
+                        <span className={`hr-chip is-${employeeChipClass(status)}`}>
+                          {EMPLOYEE_STATUS_LABELS[status] || status}
                         </span>
                       </td>
                     </tr>
@@ -237,6 +374,8 @@ export default async function HrOverviewPage() {
           </table>
         </div>
       </section>
+
+      <HrBriefingPanel metrics={briefingMetrics} />
     </div>
   );
 }

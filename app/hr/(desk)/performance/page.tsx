@@ -1,17 +1,56 @@
+import Link from "next/link";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ActionForm } from "@/components/hr/ActionForm";
 import { AiTextField } from "@/components/hr/AiTextField";
 import { GoalSuggestField } from "@/components/hr/GoalSuggestField";
 import { saveGoal, savePerformanceCycle, saveReview, toggleGoal } from "@/app/hr/(desk)/actions";
 import { aiDraftReviewSummary } from "@/app/hr/(desk)/ai-actions";
-import { REVIEW_STATUS_LABELS, formatDay, schemaHint, todayKampala } from "@/lib/hr";
+import { initials } from "@/lib/applications";
+import {
+  REVIEW_STATUS_LABELS,
+  formatDay,
+  schemaHint,
+  todayKampala,
+  type ReviewStatus,
+} from "@/lib/hr";
 import { requireHr } from "@/lib/hr-access";
+import { HR_BASE } from "@/lib/hr-nav";
 
 export const metadata = { title: "Performance" };
 
-export default async function HrPerformancePage() {
+const CYCLE_STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
+  open: "Open",
+  closed: "Closed",
+};
+
+function reviewChipClass(status: string) {
+  if (status === "completed") return "ok";
+  if (status === "in_progress") return "info";
+  return "warn";
+}
+
+function cycleChipClass(status: string) {
+  if (status === "open") return "ok";
+  if (status === "draft") return "warn";
+  return "danger";
+}
+
+function ratingLabel(rating: number | null | undefined) {
+  if (rating == null || Number.isNaN(Number(rating))) return "Not rated";
+  return `${Number(rating).toFixed(Number(rating) % 1 ? 1 : 0)} / 5`;
+}
+
+export default async function HrPerformancePage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ review?: string }>;
+}) {
   const auth = await requireHr("performance");
   if ("error" in auth) return null;
+  const params = (await searchParams) || {};
+  const selectedId = params.review || "";
+  const today = todayKampala();
 
   const [cyclesPack, reviewsPack, employeesPack, goalsPack] = await Promise.all([
     auth.supabase
@@ -20,27 +59,91 @@ export default async function HrPerformancePage() {
       .order("period_start", { ascending: false }),
     auth.supabase
       .from("hr_reviews")
-      .select("id, cycle_id, rating, status, reviewer_name, summary, hr_employees(full_name), hr_performance_cycles(name)")
+      .select(
+        "id, cycle_id, employee_id, rating, status, reviewer_name, summary, updated_at, hr_employees(full_name, job_title), hr_performance_cycles(name, period_start, period_end, status)",
+      )
       .order("updated_at", { ascending: false })
-      .limit(80),
-    auth.supabase.from("hr_employees").select("id, full_name").neq("status", "terminated").order("full_name"),
+      .limit(120),
+    auth.supabase
+      .from("hr_employees")
+      .select("id, full_name, job_title")
+      .neq("status", "terminated")
+      .order("full_name"),
     auth.supabase
       .from("hr_goals")
-      .select("id, title, done, review_id, hr_reviews(hr_employees(full_name))")
+      .select("id, title, done, review_id, sort_order, hr_reviews(hr_employees(full_name))")
+      .order("sort_order", { ascending: true })
       .order("created_at", { ascending: false })
-      .limit(40),
+      .limit(80),
   ]);
 
   const hint = schemaHint(cyclesPack.error?.message);
-  const openCycles = (cyclesPack.data || []).filter((row) => row.status === "open");
+  const cycles = cyclesPack.data || [];
+  const reviews = reviewsPack.data || [];
+  const employees = employeesPack.data || [];
+  const goals = goalsPack.data || [];
+  const openCycles = cycles.filter((row) => row.status === "open");
+  const pending = reviews.filter((row) => row.status === "pending");
+  const inProgress = reviews.filter((row) => row.status === "in_progress");
+  const completed = reviews.filter((row) => row.status === "completed");
+  const openCount = pending.length + inProgress.length;
+
+  const selected = reviews.find((row) => row.id === selectedId) || null;
+  const selectedGoals = selected ? goals.filter((goal) => goal.review_id === selected.id) : [];
+  const selectedEmp = selected
+    ? Array.isArray(selected.hr_employees)
+      ? selected.hr_employees[0]
+      : selected.hr_employees
+    : null;
+  const selectedCycle = selected
+    ? Array.isArray(selected.hr_performance_cycles)
+      ? selected.hr_performance_cycles[0]
+      : selected.hr_performance_cycles
+    : null;
+  const selectedName = (selectedEmp as { full_name?: string } | null)?.full_name || "Employee";
+  const selectedTitle = (selectedEmp as { job_title?: string } | null)?.job_title || "";
+  const selectedCycleName = (selectedCycle as { name?: string } | null)?.name || "Cycle";
+
+  const reviewOptions = reviews.map((row) => {
+    const emp = Array.isArray(row.hr_employees) ? row.hr_employees[0] : row.hr_employees;
+    const cycle = Array.isArray(row.hr_performance_cycles)
+      ? row.hr_performance_cycles[0]
+      : row.hr_performance_cycles;
+    const name = (emp as { full_name?: string } | null)?.full_name || "Employee";
+    const cycleName = (cycle as { name?: string } | null)?.name || "Cycle";
+    return {
+      id: row.id,
+      employeeName: name,
+      label: `${name} · ${cycleName} · ${REVIEW_STATUS_LABELS[row.status as ReviewStatus] || row.status}`,
+    };
+  });
+
+  const queue = [...pending, ...inProgress];
+  const recentCompleted = completed.slice(0, 6);
 
   return (
-    <div className="app-page ofc-page hr-page">
+    <div className={`app-page ofc-page hr-page hr-performance${selected ? " is-conducting" : ""}`}>
       <PageHeader
         kicker="Talent"
         icon="fa-chart-line"
         title="Performance"
-        description="Review cycles, ratings, and goals for the team."
+        description={`Run appraisals by cycle — pick a person, score, summarise, set goals · ${formatDay(today)}`}
+        actions={
+          selected ? (
+            <Link className="admin-hero-btn" href={`${HR_BASE}/performance`}>
+              Back to queue
+            </Link>
+          ) : (
+            <>
+              <a className="admin-hero-btn" href="#hr-perf-setup">
+                Cycles
+              </a>
+              <a className="admin-hero-btn is-primary" href="#hr-perf-workspace">
+                Start appraisal
+              </a>
+            </>
+          )
+        }
       />
 
       {hint ? (
@@ -53,278 +156,407 @@ export default async function HrPerformancePage() {
         </div>
       ) : null}
 
-      <div className="hr-kpis">
+      <div className="hr-kpis hr-performance-kpis">
         <div className="hr-kpi">
-          <span>Cycles</span>
-          <strong>{cyclesPack.data?.length ?? 0}</strong>
-          <em>{openCycles.length} open</em>
+          <span>Open now</span>
+          <strong>{openCount}</strong>
+          <em>
+            {pending.length} pending · {inProgress.length} in progress
+          </em>
         </div>
         <div className="hr-kpi">
-          <span>Reviews</span>
-          <strong>{reviewsPack.data?.length ?? 0}</strong>
-          <em>{(reviewsPack.data || []).filter((row) => row.status === "completed").length} completed</em>
+          <span>Completed</span>
+          <strong>{completed.length}</strong>
+          <em>This desk history</em>
         </div>
         <div className="hr-kpi">
-          <span>Goals</span>
-          <strong>{goalsPack.data?.length ?? 0}</strong>
-          <em>{(goalsPack.data || []).filter((row) => row.done).length} done</em>
+          <span>Open cycles</span>
+          <strong>{openCycles.length}</strong>
+          <em>{cycles.length} total</em>
         </div>
         <div className="hr-kpi">
-          <span>Today</span>
-          <strong style={{ fontSize: "1.1rem" }}>{formatDay(todayKampala())}</strong>
-          <em>Review calendar</em>
+          <span>Staff</span>
+          <strong>{employees.length}</strong>
+          <em>Ready to appraise</em>
         </div>
       </div>
 
-      <div className="hr-split">
-        <section className="hr-panel">
+      <div id="hr-perf-workspace" className="hr-performance-workspace">
+        <aside className="hr-panel hr-performance-rail" aria-label="Appraisal queue">
           <header className="hr-panel-head">
             <div>
-              <h2>Reviews</h2>
-              <p>Assigned appraisals</p>
+              <h2>Queue</h2>
+              <p>Tap a person to continue</p>
             </div>
-          </header>
-          <div className="hr-table-wrap" style={{ border: "none", boxShadow: "none" }}>
-            <table className="hr-table">
-              <thead>
-                <tr>
-                  <th>Employee</th>
-                  <th>Cycle</th>
-                  <th>Rating</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(reviewsPack.data || []).length ? (
-                  (reviewsPack.data || []).map((row) => {
-                    const emp = Array.isArray(row.hr_employees) ? row.hr_employees[0] : row.hr_employees;
-                    const cycle = Array.isArray(row.hr_performance_cycles)
-                      ? row.hr_performance_cycles[0]
-                      : row.hr_performance_cycles;
-                    return (
-                      <tr key={row.id}>
-                        <td>
-                          <strong>{(emp as { full_name?: string } | null)?.full_name || "—"}</strong>
-                          <div className="hr-muted" style={{ fontSize: "0.8rem" }}>
-                            {row.reviewer_name || "No reviewer"} · {row.summary || "No summary"}
-                          </div>
-                        </td>
-                        <td>{(cycle as { name?: string } | null)?.name || "—"}</td>
-                        <td>{row.rating ?? "—"}</td>
-                        <td>
-                          <span className={`hr-chip is-${row.status === "completed" ? "ok" : row.status === "in_progress" ? "info" : "warn"}`}>
-                            {REVIEW_STATUS_LABELS[row.status as keyof typeof REVIEW_STATUS_LABELS] || row.status}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  <tr>
-                    <td colSpan={4}>
-                      <div className="hr-empty">No reviews yet.</div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <div style={{ display: "grid", gap: "0.85rem" }}>
-          <section className="hr-panel">
-            <header className="hr-panel-head">
-              <div>
-                <h2>New cycle</h2>
-                <p>Open a review window</p>
-              </div>
-            </header>
-            <div className="hr-panel-body">
-              <ActionForm action={savePerformanceCycle}>
-                <label>
-                  Name
-                  <input name="name" required placeholder="e.g. Mid-year 2026" />
-                </label>
-                <div className="hr-form-grid">
-                  <label>
-                    Start
-                    <input type="date" name="period_start" required defaultValue={todayKampala()} />
-                  </label>
-                  <label>
-                    End
-                    <input type="date" name="period_end" required />
-                  </label>
-                </div>
-                <label>
-                  Status
-                  <select name="status" defaultValue="open">
-                    <option value="draft">Draft</option>
-                    <option value="open">Open</option>
-                    <option value="closed">Closed</option>
-                  </select>
-                </label>
-                <label>
-                  Notes
-                  <textarea name="notes" />
-                </label>
-                <div className="hr-form-actions">
-                  <button type="submit" className="hr-btn is-primary">
-                    Save cycle
-                  </button>
-                </div>
-              </ActionForm>
-            </div>
-          </section>
-
-          <section className="hr-panel">
-            <header className="hr-panel-head">
-              <div>
-                <h2>Assign review</h2>
-                <p>Link an employee to a cycle</p>
-              </div>
-            </header>
-            <div className="hr-panel-body">
-              <ActionForm action={saveReview}>
-                <label>
-                  Cycle
-                  <select name="cycle_id" required defaultValue="">
-                    <option value="" disabled>
-                      Choose…
-                    </option>
-                    {(cyclesPack.data || []).map((row) => (
-                      <option key={row.id} value={row.id}>
-                        {row.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Employee
-                  <select name="employee_id" required defaultValue="">
-                    <option value="" disabled>
-                      Choose…
-                    </option>
-                    {(employeesPack.data || []).map((row) => (
-                      <option key={row.id} value={row.id}>
-                        {row.full_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Reviewer
-                  <input name="reviewer_name" />
-                </label>
-                <div className="hr-form-grid">
-                  <label>
-                    Rating
-                    <input name="rating" type="number" min="0" max="5" step="0.5" />
-                  </label>
-                  <label>
-                    Status
-                    <select name="status" defaultValue="pending">
-                      {Object.entries(REVIEW_STATUS_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <AiTextField
-                  name="summary"
-                  label="Summary"
-                  rows={4}
-                  action={aiDraftReviewSummary}
-                  contextNames={["employee_id", "cycle_id", "reviewer_name", "rating"]}
-                  contextMap={{
-                    employee_id: "employee_name",
-                    cycle_id: "cycle_name",
-                  }}
-                  resolveSelectLabels={["employee_id", "cycle_id"]}
-                />
-                <div className="hr-form-actions">
-                  <button type="submit" className="hr-btn is-primary">
-                    Save review
-                  </button>
-                </div>
-              </ActionForm>
-            </div>
-          </section>
-        </div>
-      </div>
-
-      <div className="hr-split">
-        <section className="hr-panel">
-          <header className="hr-panel-head">
-            <div>
-              <h2>Goals</h2>
-              <p>Checklist against reviews</p>
-            </div>
+            {openCount ? <span className="hr-report-count">{openCount} open</span> : null}
           </header>
           <div className="hr-panel-body">
-            {(goalsPack.data || []).length ? (
-              <ul className="hr-list-compact">
-                {(goalsPack.data || []).map((goal) => {
-                  const review = Array.isArray(goal.hr_reviews) ? goal.hr_reviews[0] : goal.hr_reviews;
-                  const empRaw = review && "hr_employees" in (review as object) ? (review as { hr_employees?: unknown }).hr_employees : null;
-                  const emp = Array.isArray(empRaw) ? empRaw[0] : empRaw;
+            {queue.length ? (
+              <ul className="hr-performance-rail-list">
+                {queue.map((row) => {
+                  const emp = Array.isArray(row.hr_employees) ? row.hr_employees[0] : row.hr_employees;
+                  const cycle = Array.isArray(row.hr_performance_cycles)
+                    ? row.hr_performance_cycles[0]
+                    : row.hr_performance_cycles;
+                  const name = (emp as { full_name?: string } | null)?.full_name || "Employee";
+                  const title = (emp as { job_title?: string } | null)?.job_title || "";
+                  const cycleName = (cycle as { name?: string } | null)?.name || "Cycle";
+                  const status = row.status as ReviewStatus;
+                  const active = row.id === selectedId;
                   return (
-                    <li key={goal.id}>
-                      <div>
-                        <strong style={{ textDecoration: goal.done ? "line-through" : undefined }}>{goal.title}</strong>
-                        <div className="hr-muted" style={{ fontSize: "0.8rem" }}>
-                          {(emp as { full_name?: string } | null)?.full_name || "Review"}
-                        </div>
-                      </div>
-                      <ActionForm action={toggleGoal}>
-                        <input type="hidden" name="id" value={goal.id} />
-                        <input type="hidden" name="done" value={goal.done ? "0" : "1"} />
-                        <button type="submit" className={`hr-btn ${goal.done ? "" : "is-primary"}`}>
-                          {goal.done ? "Reopen" : "Done"}
-                        </button>
-                      </ActionForm>
+                    <li key={row.id}>
+                      <Link
+                        href={`${HR_BASE}/performance?review=${row.id}`}
+                        className={`hr-performance-rail-item${active ? " is-active" : ""}`}
+                      >
+                        <span className="hr-avatar" aria-hidden="true">
+                          {initials(name)}
+                        </span>
+                        <span className="hr-performance-rail-copy">
+                          <strong>{name}</strong>
+                          <em>
+                            {cycleName}
+                            {title ? ` · ${title}` : ""}
+                          </em>
+                        </span>
+                        <span className={`hr-chip is-${reviewChipClass(status)}`}>
+                          {status === "pending" ? "Start" : "Active"}
+                        </span>
+                      </Link>
                     </li>
                   );
                 })}
               </ul>
             ) : (
-              <div className="hr-empty">
-                <p>No goals yet.</p>
+              <div className="hr-performance-rail-empty">
+                <p>Queue is clear. Start an appraisal on the right.</p>
               </div>
             )}
-          </div>
-        </section>
 
-        <section className="hr-panel">
-          <header className="hr-panel-head">
-            <div>
-              <h2>Add goal</h2>
-              <p>Attach to an existing review</p>
-            </div>
-          </header>
-          <div className="hr-panel-body">
-            <ActionForm action={saveGoal}>
-              <GoalSuggestField
-                reviews={(reviewsPack.data || []).map((row) => {
-                  const emp = Array.isArray(row.hr_employees) ? row.hr_employees[0] : row.hr_employees;
-                  const name = (emp as { full_name?: string } | null)?.full_name || "Employee";
-                  return {
-                    id: row.id,
-                    employeeName: name,
-                    label: `${name} · ${REVIEW_STATUS_LABELS[row.status as keyof typeof REVIEW_STATUS_LABELS]}`,
-                  };
+            {recentCompleted.length ? (
+              <div className="hr-performance-rail-done">
+                <h3>Completed</h3>
+                <ul>
+                  {recentCompleted.map((row) => {
+                    const emp = Array.isArray(row.hr_employees) ? row.hr_employees[0] : row.hr_employees;
+                    const name = (emp as { full_name?: string } | null)?.full_name || "Employee";
+                    const active = row.id === selectedId;
+                    return (
+                      <li key={row.id}>
+                        <Link
+                          href={`${HR_BASE}/performance?review=${row.id}`}
+                          className={active ? "is-active" : undefined}
+                        >
+                          <span>{name}</span>
+                          <em>{ratingLabel(row.rating as number | null)}</em>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        </aside>
+
+        <section className="hr-panel hr-performance-stage" aria-label="Appraisal workspace">
+          {selected ? (
+            <>
+              <header className="hr-panel-head hr-performance-stage-head">
+                <div className="hr-performance-conduct-who">
+                  <span className="hr-avatar is-lg" aria-hidden="true">
+                    {initials(selectedName)}
+                  </span>
+                  <div>
+                    <h2>{selectedName}</h2>
+                    <p>
+                      {selectedCycleName}
+                      {selectedTitle ? ` · ${selectedTitle}` : ""}
+                      {(selectedCycle as { period_start?: string } | null)?.period_start
+                        ? ` · ${formatDay((selectedCycle as { period_start: string }).period_start)} – ${formatDay((selectedCycle as { period_end: string }).period_end)}`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+                <div className="hr-performance-stage-meta">
+                  <span className={`hr-chip is-${reviewChipClass(selected.status)}`}>
+                    {REVIEW_STATUS_LABELS[selected.status as ReviewStatus] || selected.status}
+                  </span>
+                  <Link href={`${HR_BASE}/performance`} className="hr-overview-panel-link">
+                    Close
+                  </Link>
+                </div>
+              </header>
+
+              <div className="hr-panel-body hr-performance-stage-body">
+                <ActionForm action={saveReview} className="hr-form hr-performance-form">
+                  <input type="hidden" name="id" value={selected.id} />
+                  <input type="hidden" name="cycle_id" value={selected.cycle_id} />
+                  <input type="hidden" name="employee_id" value={selected.employee_id} />
+
+                  <div className="hr-performance-score-row">
+                    <label>
+                      Reviewer
+                      <input
+                        name="reviewer_name"
+                        defaultValue={selected.reviewer_name || ""}
+                        placeholder="Who is conducting this appraisal?"
+                      />
+                    </label>
+                    <label>
+                      Rating
+                      <input
+                        name="rating"
+                        type="number"
+                        min="0"
+                        max="5"
+                        step="0.5"
+                        defaultValue={selected.rating ?? ""}
+                        placeholder="0–5"
+                      />
+                    </label>
+                    <label>
+                      Status
+                      <select
+                        name="status"
+                        defaultValue={selected.status === "pending" ? "in_progress" : selected.status}
+                      >
+                        {Object.entries(REVIEW_STATUS_LABELS).map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <AiTextField
+                    name="summary"
+                    label="Appraisal summary"
+                    rows={7}
+                    defaultValue={selected.summary || ""}
+                    placeholder="Strengths, development areas, and agreed next steps…"
+                    action={aiDraftReviewSummary}
+                    fields={{
+                      employee_name: selectedName,
+                      cycle_name: selectedCycleName,
+                      reviewer_name: selected.reviewer_name || "",
+                      rating: selected.rating ?? "",
+                    }}
+                    contextNames={["reviewer_name", "rating", "status"]}
+                  />
+
+                  <div className="hr-performance-conduct-foot">
+                    <p className="hr-ai-hint">Use In progress while drafting. Set Completed when finished.</p>
+                    <div className="hr-form-actions">
+                      <button type="submit" className="hr-btn is-primary">
+                        Save appraisal
+                      </button>
+                    </div>
+                  </div>
+                </ActionForm>
+
+                <div className="hr-performance-goals-block">
+                  <div className="hr-performance-goals-head">
+                    <div>
+                      <h3>Goals</h3>
+                      <p>Commitments from this appraisal</p>
+                    </div>
+                    <span className="hr-report-count">
+                      {selectedGoals.filter((g) => g.done).length}/{selectedGoals.length} done
+                    </span>
+                  </div>
+
+                  {selectedGoals.length ? (
+                    <ul className="hr-performance-goals">
+                      {selectedGoals.map((goal) => (
+                        <li key={goal.id} className={goal.done ? "is-done" : undefined}>
+                          <strong>{goal.title}</strong>
+                          <ActionForm action={toggleGoal} className="hr-inline-actions">
+                            <input type="hidden" name="id" value={goal.id} />
+                            <input type="hidden" name="review_id" value={selected.id} />
+                            <input type="hidden" name="done" value={goal.done ? "0" : "1"} />
+                            <button
+                              type="submit"
+                              className={`hr-btn is-compact ${goal.done ? "is-ghost" : "is-primary"}`}
+                            >
+                              {goal.done ? "Reopen" : "Done"}
+                            </button>
+                          </ActionForm>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="hr-performance-goals-empty">No goals yet — add the first one below.</p>
+                  )}
+
+                  <ActionForm action={saveGoal} className="hr-form hr-performance-goal-add">
+                    <GoalSuggestField
+                      reviews={reviewOptions}
+                      defaultReviewId={selected.id}
+                      hideReviewSelect
+                    />
+                    <div className="hr-form-actions">
+                      <button type="submit" className="hr-btn is-soft is-compact">
+                        Add goal
+                      </button>
+                    </div>
+                  </ActionForm>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <header className="hr-panel-head">
+                <div>
+                  <h2>Start appraisal</h2>
+                  <p>Assign someone to a cycle, then open them from the queue to score</p>
+                </div>
+              </header>
+              <div className="hr-panel-body">
+                {openCycles.length ? (
+                  <ActionForm action={saveReview} className="hr-form hr-performance-start-form">
+                    <div className="hr-performance-start-grid">
+                      <label>
+                        Cycle
+                        <select name="cycle_id" required defaultValue={openCycles[0]?.id || ""}>
+                          {openCycles.map((row) => (
+                            <option key={row.id} value={row.id}>
+                              {row.name}
+                            </option>
+                          ))}
+                          {cycles
+                            .filter((row) => row.status !== "open")
+                            .map((row) => (
+                              <option key={row.id} value={row.id}>
+                                {row.name} ({CYCLE_STATUS_LABELS[row.status] || row.status})
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label>
+                        Employee
+                        <select name="employee_id" required defaultValue="">
+                          <option value="" disabled>
+                            Choose…
+                          </option>
+                          {employees.map((row) => (
+                            <option key={row.id} value={row.id}>
+                              {row.full_name}
+                              {row.job_title ? ` · ${row.job_title}` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Reviewer
+                        <input name="reviewer_name" placeholder="Who will conduct this?" />
+                      </label>
+                    </div>
+                    <input type="hidden" name="status" value="pending" />
+                    <div className="hr-performance-start-foot">
+                      <p className="hr-ai-hint">Creates a pending appraisal and opens it for scoring.</p>
+                      <button type="submit" className="hr-btn is-primary">
+                        Start appraisal
+                      </button>
+                    </div>
+                  </ActionForm>
+                ) : (
+                  <div className="hr-performance-need-cycle">
+                    <div>
+                      <strong>Open a cycle first</strong>
+                      <p>Appraisals need an open review window before you can assign staff.</p>
+                    </div>
+                    <a className="hr-btn is-soft" href="#hr-perf-setup">
+                      Set up cycle
+                    </a>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+
+      <section id="hr-perf-setup" className="hr-panel hr-performance-setup">
+        <header className="hr-panel-head">
+          <div>
+            <h2>Cycles</h2>
+            <p>Review windows for the team</p>
+          </div>
+          <span className="hr-report-count">{openCycles.length} open</span>
+        </header>
+        <div className="hr-panel-body hr-performance-setup-body">
+          <div className="hr-performance-setup-list">
+            {cycles.length ? (
+              <ul className="hr-performance-cycle-list">
+                {cycles.map((row) => {
+                  const linked = reviews.filter((review) => review.cycle_id === row.id);
+                  const done = linked.filter((review) => review.status === "completed").length;
+                  return (
+                    <li key={row.id}>
+                      <div>
+                        <strong>{row.name}</strong>
+                        <em>
+                          {formatDay(row.period_start)} – {formatDay(row.period_end)}
+                          {linked.length
+                            ? ` · ${done}/${linked.length} done`
+                            : " · No appraisals yet"}
+                        </em>
+                      </div>
+                      <span className={`hr-chip is-${cycleChipClass(row.status)}`}>
+                        {CYCLE_STATUS_LABELS[row.status] || row.status}
+                      </span>
+                    </li>
+                  );
                 })}
-              />
+              </ul>
+            ) : (
+              <p className="hr-performance-goals-empty">No cycles yet — create the first below.</p>
+            )}
+          </div>
+
+          <details className="hr-performance-setup-new" id="hr-perf-new-cycle">
+            <summary>
+              <span>New cycle</span>
+              <i className="fa-solid fa-plus" aria-hidden="true" />
+            </summary>
+            <ActionForm action={savePerformanceCycle} className="hr-form">
+              <label>
+                Name
+                <input name="name" required placeholder="e.g. Mid-year 2026" />
+              </label>
+              <div className="hr-form-grid">
+                <label>
+                  Start
+                  <input type="date" name="period_start" required defaultValue={today} />
+                </label>
+                <label>
+                  End
+                  <input type="date" name="period_end" required />
+                </label>
+              </div>
+              <label>
+                Status
+                <select name="status" defaultValue="open">
+                  <option value="draft">Draft</option>
+                  <option value="open">Open</option>
+                  <option value="closed">Closed</option>
+                </select>
+              </label>
+              <label>
+                Notes
+                <textarea name="notes" placeholder="Optional guidance for reviewers" rows={2} />
+              </label>
               <div className="hr-form-actions">
                 <button type="submit" className="hr-btn is-primary">
-                  Add goal
+                  Save cycle
                 </button>
               </div>
             </ActionForm>
-          </div>
-        </section>
-      </div>
+          </details>
+        </div>
+      </section>
     </div>
   );
 }

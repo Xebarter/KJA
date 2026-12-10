@@ -166,17 +166,19 @@ export function HrShell({
 
         <div className="admin-side-foot">
           <DashboardSwitch show={canSwitch} />
-          <div className="admin-user">
-            <span className="admin-user-avatar" aria-hidden="true">
-              {initials(person.name)}
-            </span>
-            <span className="admin-user-text">
-              <strong title={person.name}>{person.name}</strong>
-              <span title={person.email}>{person.role}</span>
-            </span>
+          <div className="admin-user hr-user">
+            <div className="hr-user-main">
+              <span className="admin-user-avatar" aria-hidden="true">
+                {initials(person.name)}
+              </span>
+              <span className="admin-user-text">
+                <strong title={person.name}>{person.name}</strong>
+                <span title={person.email}>{person.role}</span>
+              </span>
+            </div>
             <button
               type="button"
-              className="admin-user-signout"
+              className="admin-user-signout hr-user-signout"
               aria-label="Sign out"
               title="Sign out"
               onClick={async () => {
@@ -186,6 +188,7 @@ export function HrShell({
               }}
             >
               <i className="fa-solid fa-right-from-bracket" aria-hidden="true" />
+              <span>Sign out</span>
             </button>
           </div>
         </div>

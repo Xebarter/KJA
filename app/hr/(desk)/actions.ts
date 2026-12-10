@@ -902,12 +902,18 @@ export async function saveReview(formData: FormData) {
     status,
     updated_at: new Date().toISOString(),
   };
-  const { error } = id
-    ? await auth.supabase.from("hr_reviews").update(row).eq("id", id)
-    : await auth.supabase.from("hr_reviews").insert(row);
+  if (id) {
+    const { error } = await auth.supabase.from("hr_reviews").update(row).eq("id", id);
+    if (error) return { error: error.message };
+    const href = `${HR_BASE}/performance?review=${id}`;
+    refreshHr(`${HR_BASE}/performance`, href);
+    return { ok: "Appraisal saved.", href };
+  }
+  const { data, error } = await auth.supabase.from("hr_reviews").insert(row).select("id").maybeSingle();
   if (error) return { error: error.message };
-  refreshHr(`${HR_BASE}/performance`);
-  return { ok: id ? "Review updated." : "Review assigned." };
+  const href = data?.id ? `${HR_BASE}/performance?review=${data.id}` : `${HR_BASE}/performance`;
+  refreshHr(`${HR_BASE}/performance`, href);
+  return { ok: "Appraisal started.", href };
 }
 
 export async function saveGoal(formData: FormData) {
@@ -923,8 +929,9 @@ export async function saveGoal(formData: FormData) {
     sort_order: Math.round(num(formData, "sort_order") || 0),
   });
   if (error) return { error: error.message };
-  refreshHr(`${HR_BASE}/performance`);
-  return { ok: "Goal added." };
+  const href = `${HR_BASE}/performance?review=${review_id}`;
+  refreshHr(`${HR_BASE}/performance`, href);
+  return { ok: "Goal added.", href };
 }
 
 export async function toggleGoal(formData: FormData) {
@@ -932,11 +939,13 @@ export async function toggleGoal(formData: FormData) {
   if ("error" in auth) return { error: auth.error };
   const id = text(formData, "id", 40);
   const done = bool(formData, "done");
+  const review_id = text(formData, "review_id", 40);
   if (!id) return { error: "Missing goal." };
   const { error } = await auth.supabase.from("hr_goals").update({ done }).eq("id", id);
   if (error) return { error: error.message };
-  refreshHr(`${HR_BASE}/performance`);
-  return { ok: done ? "Goal completed." : "Goal reopened." };
+  const href = review_id ? `${HR_BASE}/performance?review=${review_id}` : `${HR_BASE}/performance`;
+  refreshHr(`${HR_BASE}/performance`, href);
+  return { ok: done ? "Goal completed." : "Goal reopened.", href };
 }
 
 /* ---------------- training ---------------- */

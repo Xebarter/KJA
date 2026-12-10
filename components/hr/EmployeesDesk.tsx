@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ActionForm } from "@/components/hr/ActionForm";
 import { saveEmployee } from "@/app/hr/(desk)/actions";
@@ -43,6 +43,7 @@ export function EmployeesDesk({
   grades: { id: string; name: string }[];
   currency: string;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [open, setOpen] = useState(false);
@@ -199,15 +200,26 @@ export function EmployeesDesk({
             {filtered.length ? (
               filtered.map((row) => {
                 const dept = Array.isArray(row.hr_departments) ? row.hr_departments[0]?.name : row.hr_departments?.name;
+                const href = `${HR_BASE}/employees/${row.id}`;
                 return (
-                  <tr key={row.id}>
+                  <tr
+                    key={row.id}
+                    className="hr-row-link"
+                    tabIndex={0}
+                    aria-label={`Open ${row.full_name}`}
+                    onClick={() => router.push(href)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        router.push(href);
+                      }
+                    }}
+                  >
                     <td>
                       <div className="hr-who">
                         <span className="hr-avatar">{initialsName(row.full_name)}</span>
                         <span>
-                          <strong>
-                            <Link href={`${HR_BASE}/employees/${row.id}`}>{row.full_name}</Link>
-                          </strong>
+                          <strong>{row.full_name}</strong>
                           <span>
                             {row.staff_no}
                             {row.email ? ` · ${row.email}` : ""}

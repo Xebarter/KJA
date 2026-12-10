@@ -6,28 +6,37 @@ import { aiSuggestGoals } from "@/app/hr/(desk)/ai-actions";
 
 export function GoalSuggestField({
   reviews,
+  defaultReviewId = "",
+  hideReviewSelect = false,
 }: {
   reviews: Array<{ id: string; label: string; employeeName: string }>;
+  defaultReviewId?: string;
+  hideReviewSelect?: boolean;
 }) {
   const [title, setTitle] = useState("");
   const [ideas, setIdeas] = useState<string[]>([]);
   const selectRef = useRef<HTMLSelectElement>(null);
+  const lockedReview = hideReviewSelect ? defaultReviewId : "";
 
   return (
     <>
-      <label>
-        Review
-        <select name="review_id" required defaultValue="" ref={selectRef}>
-          <option value="" disabled>
-            Choose…
-          </option>
-          {reviews.map((row) => (
-            <option key={row.id} value={row.id}>
-              {row.label}
+      {lockedReview ? (
+        <input type="hidden" name="review_id" value={lockedReview} />
+      ) : (
+        <label>
+          Review
+          <select name="review_id" required defaultValue={defaultReviewId || ""} ref={selectRef}>
+            <option value="" disabled>
+              Choose…
             </option>
-          ))}
-        </select>
-      </label>
+            {reviews.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="hr-field-head">
         <label htmlFor="hr-goal-title" style={{ margin: 0 }}>
           Goal
@@ -36,7 +45,7 @@ export function GoalSuggestField({
           label="Suggest goals"
           action={aiSuggestGoals}
           getContext={() => {
-            const id = selectRef.current?.value || "";
+            const id = lockedReview || selectRef.current?.value || "";
             const match = reviews.find((row) => row.id === id);
             return {
               employee_name: match?.employeeName || "",

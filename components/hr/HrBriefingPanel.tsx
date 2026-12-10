@@ -22,14 +22,14 @@ export function HrBriefingPanel({
   const [briefing, setBriefing] = useState("");
 
   return (
-    <section className="hr-panel">
+    <section className="hr-panel hr-briefing-panel">
       <header className="hr-panel-head">
         <div>
           <h2>AI briefing</h2>
-          <p>Narrative stand-up summary from current HR metrics</p>
+          <p>Optional stand-up summary from the metrics above</p>
         </div>
         <AiAssistButton
-          label="Generate briefing"
+          label={briefing ? "Refresh briefing" : "Generate briefing"}
           action={aiDraftHrBriefing}
           fields={{
             headcount: metrics.headcount,
@@ -69,9 +69,9 @@ export function HrBriefingPanel({
             <p className="hr-ai-hint">AI draft — for discussion only; numbers come from the desk metrics above.</p>
           </div>
         ) : (
-          <div className="hr-empty">
-            <p>Generate a short briefing for stand-ups from the KPIs on this page.</p>
-          </div>
+          <p className="hr-briefing-idle">
+            Need a quick narrative for stand-up? Generate one from today’s headcount, leave, hiring, and payroll signals.
+          </p>
         )}
       </div>
     </section>
